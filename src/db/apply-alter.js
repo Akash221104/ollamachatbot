@@ -1,0 +1,96 @@
+const pg = require('pg');
+const fs = require('fs');
+const path = require('path');
+
+function loadEnvLocal() {
+  const envPath = path.join(process.cwd(), '.env.local');
+  if (fs.existsSync(envPath)) {
+    const content = fs.readFileSync(envPath, 'utf8');
+    const lines = content.split('\n');
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const index = trimmed.indexOf('=');
+      if (index > 0) {
+        const key = trimmed.slice(0, index).trim();
+        const value = trimmed.slice(index + 1).trim();
+        process.env[key] = value;
+      }
+    }
+  }
+}
+
+loadEnvLocal();
+
+const { Pool } = pg;
+const pool = new Pool({
+  host: process.env.DB_HOST || 'localhost',
+  port: parseInt(process.env.DB_PORT || '5432', 10),
+  database: process.env.DB_NAME || 'postgres',
+  user: process.env.DB_USER || 'postgres',
+  password: process.env.DB_PASSWORD || '',
+});
+
+const migrationQueries = [
+  // 1. Create external_users table
+  `CREATE TABLE IF NOT EXISTS external_users (
+     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+     tenant_id UUID REFERENCES organizations(id) ON DELETE CASCADE,
+     external_user_id TEXT NOT NULL,
+     username TEXT,
+     email TEXT,
+     status TEXT DEFAULT 'ACTIVE',
+     created_at TIMESTAMP DEFAULT NOW(),
+     updated_at TIMESTAMP DEFAULT NOW(),
+     UNIQUE (tenant_id, external_user_id)
+   );`,
+
+  // 2. Create external_user_documents table
+  `CREATE TABLE IF NOT EXISTS external_user_documents (
+     external_user_id UUID REFERENCES external_users(id) ON DELETE CASCADE,
+     document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+     assigned_at TIMESTAMP DEFAULT NOW(),
+     PRIMARY KEY (external_user_id, document_id)
+   );`,
+
+  // 3. Alter documents table
+  `ALTER TABLE documents ADD COLUMN IF NOT EXISTS tenant_id UUID REFERENCES organizations(id) ON DELETE CASCADE;`,
+  `ALTER TABLE documents ADD COLUMN IF NOT EXISTS owner_external_user_id TEXT DEFAULT NULL;`,
+
+  // 4. Alter embeddings table
+  `ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS tenant_id UUID REFERENCES organizations(id) ON DELETE CASCADE;`,
+  `ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS owner_external_user_id TEXT DEFAULT NULL;`,
+
+  // 5. Alter external_users table for backward compatibility
+  `ALTER TABLE external_users ADD COLUMN IF NOT EXISTS tenant_id UUID REFERENCES organizations(id) ON DELETE CASCADE;`,
+  `ALTER TABLE external_users ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES organizations(id) ON DELETE CASCADE;`,
+  `ALTER TABLE external_users ADD COLUMN IF NOT EXISTS username TEXT;`,
+  `ALTER TABLE external_users ADD COLUMN IF NOT EXISTS name TEXT;`,
+  `ALTER TABLE external_users ADD COLUMN IF NOT EXISTS email TEXT;`,
+  `ALTER TABLE external_users ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'ACTIVE';`,
+  `ALTER TABLE external_users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();`,
+  `ALTER TABLE external_users DROP CONSTRAINT IF EXISTS external_users_tenant_id_external_user_id_key;`,
+  `ALTER TABLE external_users DROP CONSTRAINT IF EXISTS external_users_organization_id_external_user_id_key;`,
+  `ALTER TABLE external_users ADD CONSTRAINT external_users_organization_id_external_user_id_key UNIQUE (organization_id, external_user_id);`,
+  `ALTER TABLE external_users ADD CONSTRAINT external_users_tenant_id_external_user_id_key UNIQUE (tenant_id, external_user_id);`
+];
+
+async function main() {
+  console.log('Running database alterations for multi-tenant integration...');
+  
+  for (const sql of migrationQueries) {
+    try {
+      await pool.query(sql);
+    } catch (err) {
+      console.warn(`Query warning (might be columns already existing): ${err.message}`);
+    }
+  }
+  
+  console.log('Database alterations successfully completed!');
+  await pool.end();
+}
+
+main().catch(err => {
+  console.error('Error during database alterations:', err.message);
+  process.exit(1);
+});

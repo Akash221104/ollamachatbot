@@ -19,6 +19,12 @@ export default function UsersPage() {
   const [newPassword, setNewPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // Assignment Modal states
+  const [showAssignModal, setShowAssignModal] = useState(false);
+  const [selectedUser, setSelectedUser] = useState<User | null>(null);
+  const [documents, setDocuments] = useState<any[]>([]);
+  const [checkedDocs, setCheckedDocs] = useState<Record<number, boolean>>({});
+
   const fetchUsers = async () => {
     try {
       const res = await fetch('/api/users');
@@ -194,6 +200,65 @@ export default function UsersPage() {
     }
   };
 
+  const openAssignmentModal = async (user: User) => {
+    setSelectedUser(user);
+    try {
+      const docsRes = await fetch('/api/documents');
+      if (docsRes.ok) {
+        const data = await docsRes.json();
+        setDocuments(data.documents || []);
+
+        const assignRes = await fetch(`/api/users/${user.id}/assign`);
+        const checkedMap: Record<number, boolean> = {};
+        if (assignRes.ok) {
+          const assignData = await assignRes.json();
+          const docIds: number[] = assignData.documentIds || [];
+          docIds.forEach((id: number) => {
+            checkedMap[id] = true;
+          });
+        }
+        setCheckedDocs(checkedMap);
+        setShowAssignModal(true);
+      } else {
+        showToast('error', 'Failed to load documents.');
+      }
+    } catch (err) {
+      showToast('error', 'Failed to fetch assignments.');
+    }
+  };
+
+  const handleAssignmentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedUser) return;
+
+    setSubmitting(true);
+    const documentIds = Object.keys(checkedDocs)
+      .map(id => parseInt(id, 10))
+      .filter((id) => checkedDocs[id]);
+
+    try {
+      const res = await fetch(`/api/users/${selectedUser.id}/assign`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ documentIds }),
+      });
+
+      if (res.ok) {
+        showToast('success', 'Document assignments updated successfully.');
+        setShowAssignModal(false);
+        setSelectedUser(null);
+        fetchUsers();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showToast('error', err.error || 'Failed to assign documents.');
+      }
+    } catch (err) {
+      showToast('error', 'Network error assigning documents.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   if (loading) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', padding: '100px 0', color: 'var(--text-secondary)' }}>
@@ -328,6 +393,21 @@ export default function UsersPage() {
                 <td style={{ textAlign: 'center', fontWeight: 'bold' }}>{u.documentCount ?? 0}</td>
                 <td style={{ textAlign: 'right' }}>
                   <div style={{ display: 'inline-flex', gap: '10px' }}>
+                    <button
+                      onClick={() => openAssignmentModal(u)}
+                      title="Assign Documents"
+                      style={{
+                        background: 'transparent',
+                        border: '1px solid var(--border-color)',
+                        color: 'var(--secondary)',
+                        borderRadius: '6px',
+                        padding: '6px 12px',
+                        cursor: 'pointer',
+                        fontSize: '0.8rem'
+                      }}
+                    >
+                      Assign Docs 📂
+                    </button>
                     <button
                       onClick={() => {
                         setTargetUserId(u.id);
@@ -480,6 +560,78 @@ export default function UsersPage() {
                   {submitting ? 'Resetting...' : 'Reset'}
                 </button>
                 <button type="button" className="login-cancel-btn" onClick={() => { setShowResetModal(false); setTargetUserId(null); }}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ASSIGN DOCS MODAL */}
+      {showAssignModal && selectedUser && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ width: '500px' }}>
+            <button className="modal-close-btn" onClick={() => { setShowAssignModal(false); setSelectedUser(null); }}>✕</button>
+            <h3 className="login-form-title">Assign Documents</h3>
+            <p className="login-form-subtitle">
+              Assign documents to user: <strong>{selectedUser.name || selectedUser.email}</strong>
+            </p>
+            
+            <form onSubmit={handleAssignmentSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '20px', marginTop: '12px' }}>
+              <div style={{
+                maxHeight: '260px',
+                overflowY: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px',
+                padding: '16px',
+                background: 'rgba(0, 0, 0, 0.2)',
+                border: '1px solid rgba(255, 255, 255, 0.05)',
+                borderRadius: '8px'
+              }}>
+                {documents.length === 0 ? (
+                  <div style={{ color: 'var(--text-muted)', textAlign: 'center', fontSize: '0.9rem' }}>
+                    No documents available in the system. Upload documents in the Documents tab first.
+                  </div>
+                ) : (
+                  documents.map((doc: any) => (
+                    <label
+                      key={doc.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        cursor: 'pointer',
+                        fontSize: '0.95rem',
+                        color: 'white'
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={!!checkedDocs[doc.id]}
+                        onChange={() => setCheckedDocs(prev => ({ ...prev, [doc.id]: !prev[doc.id] }))}
+                        style={{
+                          width: '18px',
+                          height: '18px',
+                          cursor: 'pointer',
+                          accentColor: 'var(--primary)'
+                        }}
+                      />
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+                        <span>{doc.filename}</span>
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Status: {doc.embedding_status}</span>
+                      </div>
+                    </label>
+                  ))
+                )}
+              </div>
+
+              <div className="login-form-actions" style={{ display: 'flex', gap: '12px' }}>
+                <button type="submit" className="login-submit-btn" disabled={submitting || documents.length === 0} style={{ flex: 1 }}>
+                  {submitting ? 'Saving Assignments...' : 'Save Assignments'}
+                </button>
+                <button type="button" className="login-cancel-btn" onClick={() => { setShowAssignModal(false); setSelectedUser(null); }} style={{ flex: 1 }}>
                   Cancel
                 </button>
               </div>

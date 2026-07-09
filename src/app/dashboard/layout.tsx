@@ -72,7 +72,6 @@ export default function DashboardLayout({
     { name: 'Users', path: '/dashboard/users', icon: '👥' },
     { name: 'Documents', path: '/dashboard/documents', icon: '📂' },
     { name: 'Integrations', path: '/dashboard/integrations', icon: '🔌' },
-    { name: 'External Users', path: '/dashboard/external-users', icon: '🌐' },
     { name: 'Settings', path: '/dashboard/settings', icon: '⚙️' },
   ];
 

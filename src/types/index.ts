@@ -20,6 +20,20 @@ export interface Document {
   uploaded_by: string | null;
   created_at: string;
   assignedUsers?: { id: string; name: string }[];
+  tenant_id?: string | null;
+  owner_external_user_id?: string | null;
+}
+
+export interface ExternalUser {
+  id: string;
+  tenant_id: string;
+  external_user_id: string;
+  username: string | null;
+  email: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  documentCount?: number;
 }
 
 export interface ChatbotSettings {
@@ -27,6 +41,7 @@ export interface ChatbotSettings {
   name: string;
   description: string;
   system_prompt: string;
+  selected_model?: string | null;
   is_active: boolean;
   created_at: string;
 }

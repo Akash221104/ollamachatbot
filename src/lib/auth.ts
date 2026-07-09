@@ -1,7 +1,10 @@
 import { SignJWT, jwtVerify } from 'jose';
 import bcrypt from 'bcryptjs';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'rag-platform-secret-1293847-abcd';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  throw new Error('JWT_SECRET environment variable is not defined!');
+}
 const key = new TextEncoder().encode(JWT_SECRET);
 
 /**
@@ -61,6 +64,31 @@ export async function getSession(req: Request): Promise<{ userId: string; role: 
     
     if (!token) return null;
     return await verifyToken(token);
+  } catch (error) {
+    return null;
+  }
+}
+
+/**
+ * Signs a payload into a short-lived Widget JWT token (10m expiration).
+ */
+export async function generateWidgetToken(payload: { tenantId: string; externalUserId: string; username: string }): Promise<string> {
+  return await new SignJWT(payload)
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setExpirationTime('10m')
+    .sign(key);
+}
+
+/**
+ * Verifies and decodes a Widget JWT token.
+ */
+export async function verifyWidgetToken(token: string): Promise<{ tenantId: string; externalUserId: string; username: string } | null> {
+  try {
+    const { payload } = await jwtVerify(token, key, {
+      algorithms: ['HS256'],
+    });
+    return payload as { tenantId: string; externalUserId: string; username: string };
   } catch (error) {
     return null;
   }

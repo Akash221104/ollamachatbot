@@ -186,17 +186,20 @@ export async function POST(request: Request) {
 
     // 8. Fetch chatbot settings / system prompt
     const settingsRes = await query(
-      'SELECT name, system_prompt FROM chatbot_settings WHERE is_active = true LIMIT 1'
+      'SELECT name, system_prompt, selected_model FROM chatbot_settings WHERE is_active = true LIMIT 1'
     );
     const systemPrompt = settingsRes.rowCount && settingsRes.rowCount > 0
       ? settingsRes.rows[0].system_prompt
       : 'You are an enterprise AI assistant. Answer only using the provided context. If information is unavailable, clearly state that the answer is not available.';
+    const selectedModel = settingsRes.rowCount && settingsRes.rowCount > 0
+      ? settingsRes.rows[0].selected_model
+      : null;
 
     // 9. Build context and system prompt
     const contextText = chunks.map((c: any) => c.chunk_text).join('\n\n');
     const finalSystemPrompt = `${systemPrompt}\n\nCONTEXT:\n${contextText}`;
 
-    const model = await getOllamaModel();
+    const model = await getOllamaModel(selectedModel);
     const ollamaMessages = [
       { role: 'system', content: finalSystemPrompt },
       { role: 'user', content: message }

@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS chatbot_settings (
   name TEXT DEFAULT 'AI Assistant',
   description TEXT,
   system_prompt TEXT DEFAULT 'You are an enterprise AI assistant. Answer only using the provided context. If information is unavailable, clearly state that the answer is not available.',
+  selected_model TEXT DEFAULT NULL,
   is_active BOOLEAN DEFAULT TRUE,
   created_at TIMESTAMP DEFAULT NOW()
 );
@@ -96,5 +97,35 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS external_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_org_external_id
   ON users (organization_id, external_id)
   WHERE external_id IS NOT NULL;
+
+-- Create external_users table
+CREATE TABLE IF NOT EXISTS external_users (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  tenant_id UUID REFERENCES organizations(id) ON DELETE CASCADE,
+  external_user_id TEXT NOT NULL,
+  username TEXT,
+  email TEXT,
+  status TEXT DEFAULT 'ACTIVE',
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  UNIQUE (tenant_id, external_user_id)
+);
+
+-- Create external_user_documents mapping table
+CREATE TABLE IF NOT EXISTS external_user_documents (
+  external_user_id UUID REFERENCES external_users(id) ON DELETE CASCADE,
+  document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+  assigned_at TIMESTAMP DEFAULT NOW(),
+  PRIMARY KEY (external_user_id, document_id)
+);
+
+-- Alter documents table to support tenant_id and owner_external_user_id
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS tenant_id UUID REFERENCES organizations(id) ON DELETE CASCADE;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS owner_external_user_id TEXT DEFAULT NULL;
+
+-- Alter embeddings table to support tenant_id and owner_external_user_id
+ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS tenant_id UUID REFERENCES organizations(id) ON DELETE CASCADE;
+ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS owner_external_user_id TEXT DEFAULT NULL;
+
 
 

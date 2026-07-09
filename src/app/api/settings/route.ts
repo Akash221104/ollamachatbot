@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '../../../lib/auth';
 import { query } from '../../../lib/db';
+import { getAvailableChatModels } from '../../../services/ollama';
 
 // GET the active chatbot settings (Admin only)
 export async function GET(request: Request) {
@@ -11,21 +12,30 @@ export async function GET(request: Request) {
     }
 
     const settingsRes = await query(
-      'SELECT id, name, description, system_prompt, is_active FROM chatbot_settings WHERE is_active = true LIMIT 1'
+      'SELECT id, name, description, system_prompt, selected_model, is_active FROM chatbot_settings WHERE is_active = true LIMIT 1'
     );
 
+    let availableModels: string[] = [];
+    try {
+      availableModels = await getAvailableChatModels();
+    } catch (ollamaErr: any) {
+      console.warn('[API GET Settings] Ollama unavailable:', ollamaErr.message);
+    }
+
     if (!settingsRes.rowCount || settingsRes.rowCount === 0) {
-      // Fallback fallback settings
+      // Fallback settings
       return NextResponse.json({
         settings: {
           name: 'AI Assistant',
           description: '',
-          system_prompt: 'You are an enterprise AI assistant. Answer only using the provided context. If information is unavailable, clearly state that the answer is not available.'
-        }
+          system_prompt: 'You are an enterprise AI assistant. Answer only using the provided context. If information is unavailable, clearly state that the answer is not available.',
+          selected_model: null
+        },
+        availableModels
       });
     }
 
-    return NextResponse.json({ settings: settingsRes.rows[0] });
+    return NextResponse.json({ settings: settingsRes.rows[0], availableModels });
   } catch (error: any) {
     console.error('[API GET Settings] Error:', error.message);
     return NextResponse.json(
@@ -44,7 +54,7 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const { name, description, system_prompt } = body;
+    const { name, description, system_prompt, selected_model } = body;
 
     if (!name || !system_prompt) {
       return NextResponse.json(
@@ -60,16 +70,16 @@ export async function POST(request: Request) {
     if (checkSettings.rowCount && checkSettings.rowCount > 0) {
       const updateRes = await query(
         `UPDATE chatbot_settings 
-         SET name = $1, description = $2, system_prompt = $3 
-         WHERE is_active = true RETURNING id, name, description, system_prompt, is_active`,
-        [name, description || '', system_prompt]
+         SET name = $1, description = $2, system_prompt = $3, selected_model = $4
+         WHERE is_active = true RETURNING id, name, description, system_prompt, selected_model, is_active`,
+        [name, description || '', system_prompt, selected_model || null]
       );
       updatedSettings = updateRes.rows[0];
     } else {
       const insertRes = await query(
-        `INSERT INTO chatbot_settings (name, description, system_prompt, is_active)
-         VALUES ($1, $2, $3, $4) RETURNING id, name, description, system_prompt, is_active`,
-        [name, description || '', system_prompt, true]
+        `INSERT INTO chatbot_settings (name, description, system_prompt, selected_model, is_active)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id, name, description, system_prompt, selected_model, is_active`,
+        [name, description || '', system_prompt, selected_model || null, true]
       );
       updatedSettings = insertRes.rows[0];
     }

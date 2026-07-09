@@ -22,6 +22,7 @@ export default function IntegrationsPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showScriptModal, setShowScriptModal] = useState(false);
+  const [activeTab, setActiveTab] = useState<'secure' | 'direct'>('secure');
   
   // Form states
   const [newName, setNewName] = useState('');
@@ -452,9 +453,9 @@ export default function IntegrationsPage() {
       {/* EMBED SCRIPT MODAL */}
       {showScriptModal && (
         <div className="modal-backdrop" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0, 0, 0, 0.6)', zIndex: 1000 }}>
-          <div className="glass-card" style={{ width: '650px', padding: '28px', borderRadius: '16px', border: '1px solid rgba(255, 255, 255, 0.1)' }}>
+          <div className="glass-card" style={{ width: '700px', padding: '28px', borderRadius: '16px', border: '1px solid rgba(255, 255, 255, 0.1)', background: '#0B0F19' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-              <h3 style={{ fontSize: '1.3rem', fontWeight: '700' }}>Embed Chatbot Widget</h3>
+              <h3 style={{ fontSize: '1.3rem', fontWeight: '700' }}>Integration Instructions</h3>
               <button 
                 onClick={() => setShowScriptModal(false)} 
                 style={{ background: 'none', border: 'none', color: 'white', fontSize: '1.5rem', cursor: 'pointer' }}
@@ -463,49 +464,161 @@ export default function IntegrationsPage() {
               </button>
             </div>
 
-            <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '16px' }}>
-              Copy the code block below and paste it in the body section of any webpage or application dashboard where you want to embed the floating chat widget.
-            </p>
-
-            <div style={{ position: 'relative', marginBottom: '16px' }}>
-              <pre style={{
-                background: 'rgba(0,0,0,0.4)',
-                border: '1px solid rgba(255,255,255,0.08)',
-                padding: '16px',
-                borderRadius: '8px',
-                color: '#818cf8',
-                fontSize: '0.85rem',
-                fontFamily: 'monospace',
-                overflowX: 'auto',
-                lineHeight: '1.5'
-              }}>
-                {embedScript}
-              </pre>
+            {/* Tabs */}
+            <div style={{ display: 'flex', borderBottom: '1px solid rgba(255,255,255,0.08)', marginBottom: '20px' }}>
               <button
-                onClick={() => copyToClipboard(embedScript, 'Embed script')}
-                className="action-btn"
+                type="button"
+                onClick={() => setActiveTab('secure')}
                 style={{
-                  position: 'absolute',
-                  top: '12px',
-                  right: '12px',
-                  background: 'rgba(99, 102, 241, 0.2)',
-                  border: '1px solid rgba(99, 102, 241, 0.3)',
-                  color: 'white',
-                  padding: '4px 10px',
-                  fontSize: '0.75rem'
+                  padding: '10px 20px',
+                  background: 'none',
+                  border: 'none',
+                  color: activeTab === 'secure' ? 'var(--secondary)' : 'var(--text-secondary)',
+                  borderBottom: activeTab === 'secure' ? '2px solid var(--secondary)' : 'none',
+                  cursor: 'pointer',
+                  fontWeight: '600',
+                  fontSize: '0.9rem'
                 }}
               >
-                Copy Code
+                🛡️ Secure Token (Production)
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('direct')}
+                style={{
+                  padding: '10px 20px',
+                  background: 'none',
+                  border: 'none',
+                  color: activeTab === 'direct' ? 'var(--secondary)' : 'var(--text-secondary)',
+                  borderBottom: activeTab === 'direct' ? '2px solid var(--secondary)' : 'none',
+                  cursor: 'pointer',
+                  fontWeight: '600',
+                  fontSize: '0.9rem'
+                }}
+              >
+                🔌 Direct Script (Testing Only)
               </button>
             </div>
 
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', background: 'rgba(255,255,255,0.03)', padding: '12px', borderRadius: '8px', borderLeft: '4px solid var(--primary)' }}>
-              ℹ️ <strong>Deployment Instruction:</strong> Replace <code>{"{{YOUR_LOGGED_IN_USER_ID}}"}</code> with your application's logged-in user ID. This links their session to their custom document access scoped in the database.
-            </div>
+            {activeTab === 'secure' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                  Follow these instructions to integrate the secure RAG Chatbot widget into your application:
+                </p>
+
+                <div style={{ maxHeight: '380px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '20px', paddingRight: '6px' }}>
+                  
+                  {/* Step 1 */}
+                  <div>
+                    <h5 style={{ fontSize: '0.9rem', color: 'white', fontWeight: '700', marginBottom: '6px' }}>Step 1: Add Configuration Settings (application.yml)</h5>
+                    <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                      Define the RAG server URL and your assigned Org API Key securely on your server:
+                    </p>
+                    <pre style={{ background: 'rgba(0,0,0,0.3)', padding: '12px', borderRadius: '8px', fontSize: '0.8rem', color: '#a5b4fc', border: '1px solid rgba(255,255,255,0.05)', fontFamily: 'monospace', overflowX: 'auto' }}>
+{`rag:
+  url: ${hostUrl}   # Next.js URL
+  api-key: ${apiKey || 'ORG_YOUR_SECRET_KEY'} # Secret API Key provided by Next.js Admin`}
+                    </pre>
+                  </div>
+
+                  {/* Step 2 */}
+                  <div>
+                    <h5 style={{ fontSize: '0.9rem', color: 'white', fontWeight: '700', marginBottom: '6px' }}>Step 2: Implement the Integration Logic (Backend Java Service)</h5>
+                    <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                      Create a Java Service class to handle two backend REST API calls to the Next.js server:
+                    </p>
+                    <ul style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', paddingLeft: '20px', margin: '8px 0', lineHeight: '1.6' }}>
+                      <li><strong>User Sync Call (POST /api/users/sync):</strong> Executed when a user registers or logs in. Sends the user's ID, username, and email.</li>
+                      <li><strong>Widget Token Call (POST /api/widget-token):</strong> Executed when loading the dashboard page. Requests the secure, short-lived JWT token for the current logged-in user.</li>
+                    </ul>
+                  </div>
+
+                  {/* Step 3 */}
+                  <div>
+                    <h5 style={{ fontSize: '0.9rem', color: 'white', fontWeight: '700', marginBottom: '6px' }}>Step 3: Embed the Widget in the Frontend HTML Page</h5>
+                    <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                      In the page template (e.g., <code>dashboard.html</code> or <code>home.html</code>) where the chatbot should appear, add the following:
+                    </p>
+                    
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      <div>
+                        <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>The script loader inside the <code>&lt;body&gt;</code> tag:</p>
+                        <pre style={{ background: 'rgba(0,0,0,0.3)', padding: '10px', borderRadius: '6px', fontSize: '0.8rem', color: '#fb7185', border: '1px solid rgba(255,255,255,0.04)', fontFamily: 'monospace' }}>
+{`<!-- 1. Load the widget script -->
+<script src="${hostUrl}/api/widget.js"></script>`}
+                        </pre>
+                      </div>
+
+                      <div>
+                        <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>The initializer block right underneath it:</p>
+                        <pre style={{ background: 'rgba(0,0,0,0.3)', padding: '10px', borderRadius: '6px', fontSize: '0.8rem', color: '#34d399', border: '1px solid rgba(255,255,255,0.04)', fontFamily: 'monospace' }}>
+{`<!-- 2. Initialize the widget using the widgetToken sent from the controller -->
+<script>
+    document.addEventListener("DOMContentLoaded", function() {
+        if (window.AIChatbot) {
+            window.AIChatbot.init({
+                apiUrl: '${hostUrl}',
+                widgetToken: '[[\${widgetToken}]]', // Injected from Java controller
+                title: 'Secure AI RAG Assistant'
+            });
+        }
+    });
+</script>`}
+                        </pre>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Summary */}
+                  <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', background: 'rgba(255,255,255,0.03)', padding: '16px', borderRadius: '8px', borderLeft: '4px solid var(--primary)', marginTop: '10px', lineHeight: '1.5' }}>
+                    <strong>Summary:</strong> That's it! By keeping the API Key in the backend configuration and only sending a secure temporary widgetToken to the HTML template, any application can easily and safely integrate the chatbot widget in a few minutes.
+                  </div>
+                  
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                  Initialize the chatbot directly inside HTML using the Org API Key. <strong style={{ color: '#EF4444' }}>Warning: Do not use this in production as the API Key will be visible to users.</strong>
+                </p>
+
+                <div style={{ position: 'relative' }}>
+                  <pre style={{
+                    background: 'rgba(0,0,0,0.3)',
+                    border: '1px solid rgba(255,255,255,0.08)',
+                    padding: '16px',
+                    borderRadius: '8px',
+                    color: '#818cf8',
+                    fontSize: '0.85rem',
+                    fontFamily: 'monospace',
+                    overflowX: 'auto',
+                    lineHeight: '1.5'
+                  }}>
+                    {embedScript}
+                  </pre>
+                  <button
+                    onClick={() => copyToClipboard(embedScript, 'Embed script')}
+                    className="action-btn"
+                    style={{
+                      position: 'absolute',
+                      top: '12px',
+                      right: '12px',
+                      background: 'rgba(99, 102, 241, 0.2)',
+                      border: '1px solid rgba(99, 102, 241, 0.3)',
+                      color: 'white',
+                      padding: '4px 10px',
+                      fontSize: '0.75rem'
+                    }}
+                  >
+                    Copy Code
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div style={{ textAlign: 'right', marginTop: '20px' }}>
               <button onClick={() => setShowScriptModal(false)} className="action-btn" style={{ background: 'var(--primary)', color: 'white', border: 'none', padding: '8px 24px' }}>
-                Done
+                Close
               </button>
             </div>
           </div>

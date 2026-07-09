@@ -7,6 +7,8 @@ export default function SettingsPage() {
   const [name, setName] = useState('AI Assistant');
   const [description, setDescription] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
+  const [selectedModel, setSelectedModel] = useState<string>('');
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   
@@ -24,6 +26,8 @@ export default function SettingsPage() {
           setName(settings.name);
           setDescription(settings.description || '');
           setSystemPrompt(settings.system_prompt);
+          setSelectedModel(settings.selected_model || '');
+          setAvailableModels(data.availableModels || []);
         } else {
           setErrorMsg('Failed to load settings from server.');
         }
@@ -61,7 +65,8 @@ export default function SettingsPage() {
         body: JSON.stringify({
           name,
           description,
-          system_prompt: systemPrompt
+          system_prompt: systemPrompt,
+          selected_model: selectedModel || null
         })
       });
 
@@ -159,6 +164,40 @@ export default function SettingsPage() {
                 fontFamily: 'var(--font-sans)'
               }}
             />
+          </div>
+
+          <div className="login-input-group">
+            <label className="login-label" style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Selected LLM Model</label>
+            <select
+              className="login-input"
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value)}
+              disabled={submitting}
+              style={{
+                width: '100%',
+                padding: '12px 16px',
+                background: 'rgba(30, 30, 40, 0.95)',
+                border: '1px solid var(--border-color)',
+                borderRadius: '10px',
+                color: 'white',
+                outline: 'none',
+                transition: 'border-color 0.2s',
+                fontFamily: 'var(--font-sans)',
+                cursor: 'pointer'
+              }}
+            >
+              <option value="" style={{ background: '#1e1e28', color: 'var(--text-secondary)' }}>
+                -- Auto-detect / Use Fallback Chain (Recommended) --
+              </option>
+              {availableModels.map((model) => (
+                <option key={model} value={model} style={{ background: '#1e1e28', color: 'white' }}>
+                  {model}
+                </option>
+              ))}
+            </select>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px', display: 'block' }}>
+              Select which LLM model to use for chatbot answers. If you choose auto-detect, the app will automatically select from the best available model installed on your Ollama server.
+            </span>
           </div>
 
           <div className="login-input-group">

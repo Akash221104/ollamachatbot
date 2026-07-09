@@ -13,15 +13,18 @@ export async function GET() {
   // ── Public API ────────────────────────────────────────────
   window.AIChatbot = {
     init: function (options) {
-      if (!options.apiKey) { console.error('AIChatbot: apiKey is required'); return; }
-      if (!options.userId) { console.error('AIChatbot: userId is required'); return; }
+      if (!options.widgetToken && (!options.apiKey || !options.userId)) {
+        console.error('AIChatbot: widgetToken (or both apiKey and userId) is required');
+        return;
+      }
 
       _config = {
-        apiKey:   options.apiKey,
-        userId:   String(options.userId),
-        userName: options.userName || 'User',
-        apiUrl:   options.apiUrl  || '',
-        title:    options.title   || 'AI Assistant'
+        widgetToken: options.widgetToken || null,
+        apiKey:      options.apiKey      || null,
+        userId:      options.userId      || null,
+        userName:    options.userName    || null,
+        apiUrl:      options.apiUrl      || '',
+        title:       options.title       || 'AI Assistant'
       };
 
       _injectStyles();
@@ -231,19 +234,34 @@ export async function GET() {
     _renderMessages();
 
     try {
-      const res = await fetch(_config.apiUrl + '/api/widget/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'text/event-stream'
-        },
-        body: JSON.stringify({
-          apiKey:   _config.apiKey,
-          userId:   _config.userId,
-          userName: _config.userName,
-          message:  message
-        })
-      });
+      let res;
+      if (_config.widgetToken) {
+        res = await fetch(_config.apiUrl + '/api/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + _config.widgetToken,
+            'Accept': 'text/event-stream'
+          },
+          body: JSON.stringify({
+            message:  message
+          })
+        });
+      } else {
+        res = await fetch(_config.apiUrl + '/api/widget/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'text/event-stream'
+          },
+          body: JSON.stringify({
+            apiKey:   _config.apiKey,
+            userId:   _config.userId,
+            userName: _config.userName,
+            message:  message
+          })
+        });
+      }
 
       if (!res.ok) {
         aiMsg.content = 'Something went wrong. Please try again.';
@@ -269,13 +287,18 @@ export async function GET() {
           if (!line.startsWith('data: ')) continue;
           try {
             const data = JSON.parse(line.slice(6));
-            if (data.chunk) {
-              aiMsg.content += data.chunk;
+            if (typeof data === 'string') {
+              aiMsg.content += data;
               _renderMessages();
-            }
-            if (data.done) {
-              aiMsg.sources = data.sources || [];
-              _renderMessages();
+            } else if (data && typeof data === 'object') {
+              if (data.chunk) {
+                aiMsg.content += data.chunk;
+                _renderMessages();
+              }
+              if (data.done) {
+                aiMsg.sources = data.sources || [];
+                _renderMessages();
+              }
             }
           } catch (_) {}
         }
@@ -284,13 +307,18 @@ export async function GET() {
       if (rawBuffer.trim() && rawBuffer.startsWith('data: ')) {
         try {
           const data = JSON.parse(rawBuffer.slice(6));
-          if (data.chunk) {
-            aiMsg.content += data.chunk;
+          if (typeof data === 'string') {
+            aiMsg.content += data;
             _renderMessages();
-          }
-          if (data.done) {
-            aiMsg.sources = data.sources || [];
-            _renderMessages();
+          } else if (data && typeof data === 'object') {
+            if (data.chunk) {
+              aiMsg.content += data.chunk;
+              _renderMessages();
+            }
+            if (data.done) {
+              aiMsg.sources = data.sources || [];
+              _renderMessages();
+            }
           }
         } catch (_) {}
       }
@@ -340,12 +368,13 @@ export async function GET() {
       .replace(/"/g, '&quot;');
   }
 
-})();`;
+  })();`;
 
   return new Response(js, {
     headers: {
       'Content-Type': 'application/javascript',
-      'Cache-Control': 'public, max-age=3600'
+      'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
+      'Access-Control-Allow-Origin': '*',
     }
   });
 }

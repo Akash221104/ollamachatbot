@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Enterprise Portal - Dashboard</title>
+    <link rel="stylesheet" th:href="@{/css/styles.css}">
+</head>
+<body style="align-items: flex-start; justify-content: center; padding-top: 40px;">
+    <div class="dashboard-container">
+        <!-- Top Navigation -->
+        <div class="nav-header">
+            <div class="user-badge">
+                <div class="avatar" th:text="${#strings.substring(username, 0, 1).toUpperCase()}">U</div>
+                <div>
+                    <h2 style="font-size: 1.1rem;" th:text="'Welcome back, ' + ${username} + '!'">Welcome!</h2>
+                    <span style="font-size: 0.8rem; color: var(--text-secondary);" th:text="${email}">user@company.com</span>
+                </div>
+            </div>
+            <div>
+                <a th:href="@{/logout}" class="logout-btn">Log Out 🚪</a>
+            </div>
+        </div>
+
+        <!-- Dashboard Content -->
+        <div class="glass-card" style="margin-bottom: 24px; text-align: left;">
+            <h1 style="font-size: 1.8rem; font-weight: 800; margin-bottom: 12px; background: linear-gradient(135deg, var(--primary), var(--secondary)); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
+                Client Application Dashboard
+            </h1>
+            <p style="color: var(--text-secondary); line-height: 1.6; margin-bottom: 20px;">
+                This represents a secure, database-backed enterprise portal. It maps your active session details against the RAG SaaS platform using cryptographically signed Widget tokens.
+            </p>
+            
+            <!-- Widget Secure Config Card -->
+            <div style="background: rgba(0, 0, 0, 0.2); border: 1px solid var(--border-color); border-radius: 12px; padding: 20px; font-family: monospace; font-size: 0.85rem; color: var(--text-secondary);">
+                <div style="color: var(--primary); font-weight: bold; margin-bottom: 8px;">🔐 Secure Widget Configurations:</div>
+                <div>RAG Server Endpoint: <span style="color: white;" th:text="${ragUrl}">http://localhost:3000</span></div>
+                <div>RAG External User ID: <span style="color: white;" th:text="${externalId}">101</span></div>
+                <div style="word-break: break-all; margin-top: 6px;">
+                  Active Widget JWT: 
+                  <span style="color: #34D399;" th:text="${#strings.abbreviate(widgetToken, 120)}">No Token Issued</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="card-grid">
+            <div class="stat-card">
+                <div class="stat-label">Security Protocol</div>
+                <div class="stat-value" style="color: #60A5FA;">Spring Sec 6</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Local Database</div>
+                <div class="stat-value" style="color: #fbbf24;">H2 Engine</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Tenant Scope</div>
+                <div class="stat-value" style="color: #f472b6;">Multi-SaaS</div>
+            </div>
+        </div>
+
+        <div th:if="${widgetError}" class="alert-banner alert-error" th:text="${widgetError}">
+            Failed to load chat widget.
+        </div>
+    </div>
+
+    <!-- ── CHATBOT WIDGET INTEGRATION ──────────────────────────────────── -->
+    <div th:if="${widgetToken != null}">
+        <!-- 1. Load the framework-agnostic chatbot widget script -->
+        <script th:src="${ragUrl} + '/api/widget.js'"></script>
+        
+        <!-- 2. Initialize using only the cryptographically signed short-lived Widget JWT token -->
+        <script th:inline="javascript">
+            /*<![CDATA[*/
+            document.addEventListener("DOMContentLoaded", function() {
+                if (window.AIChatbot) {
+                    window.AIChatbot.init({
+                        apiUrl:      /*[[${ragUrl}]]*/ 'http://localhost:3000',
+                        widgetToken: /*[[${widgetToken}]]*/ '',
+                        title:       'Secure Enterprise RAG Assistant'
+                    });
+                }
+            });
+            /*]]>*/
+        </script>
+    </div>
+</body>
+</html>

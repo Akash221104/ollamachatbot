@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Enterprise Portal - Register</title>
+    <link rel="stylesheet" th:href="@{/css/styles.css}">
+</head>
+<body>
+    <div class="container">
+        <div class="glass-card">
+            <div class="title-group">
+                <div class="app-logo">Create Account</div>
+                <div class="subtitle">Join the Enterprise Employee Portal</div>
+            </div>
+
+            <!-- Error Banner -->
+            <div th:if="${error}" class="alert-banner alert-error" th:text="${error}">
+                An error occurred.
+            </div>
+
+            <form th:action="@{/register}" method="post">
+                <div class="form-group">
+                    <label for="username">Username</label>
+                    <input type="text" id="username" name="username" placeholder="e.g. akash" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="email">Email Address</label>
+                    <input type="email" id="email" name="email" placeholder="e.g. akash@company.com" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="password">Password</label>
+                    <input type="password" id="password" name="password" placeholder="Create secure password" required>
+                </div>
+
+
+                <button type="submit" class="submit-btn">Register Account 👤+</button>
+            </form>
+
+            <div class="footer-link">
+                Already registered? <a th:href="@{/login}">Sign in here</a>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

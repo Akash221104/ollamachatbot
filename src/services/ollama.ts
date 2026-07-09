@@ -294,12 +294,16 @@ async function getEmbeddingHelper(text: string, model: string, triedModels: Set<
 /**
  * Chooses the best LLM model for responding from the available model list.
  */
-export async function getOllamaModel(): Promise<string> {
+export async function getOllamaModel(preferredModel?: string | null): Promise<string> {
   try {
     const modelNames = await getAvailableChatModels();
 
     if (modelNames.length === 0) {
       return 'qwen3:14b'; // Default fallback
+    }
+
+    if (preferredModel && modelNames.includes(preferredModel)) {
+      return preferredModel;
     }
 
     const preferredQwen = modelNames.find(name => name.startsWith('qwen3') || name.startsWith('qwen'));

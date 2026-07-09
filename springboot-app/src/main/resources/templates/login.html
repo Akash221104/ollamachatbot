@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Enterprise Portal - Login</title>
+    <link rel="stylesheet" th:href="@{/css/styles.css}">
+</head>
+<body>
+    <div class="container">
+        <div class="glass-card">
+            <div class="title-group">
+                <div class="app-logo">Client Portal</div>
+                <div class="subtitle">Secure Employee Authentication System</div>
+            </div>
+
+            <!-- Error Alerts -->
+            <div th:if="${param.error}" class="alert-banner alert-error">
+                Invalid username or password. Please try again.
+            </div>
+            
+            <!-- Logout Notification -->
+            <div th:if="${param.logout}" class="alert-banner alert-success">
+                You have been logged out successfully.
+            </div>
+
+            <!-- Registration Successful Notification -->
+            <div th:if="${param.registered}" class="alert-banner alert-success">
+                Registration successful! You can now log in.
+            </div>
+
+            <form th:action="@{/login}" method="post">
+                <div class="form-group">
+                    <label for="username">Username</label>
+                    <input type="text" id="username" name="username" placeholder="Enter username" required autofocus>
+                </div>
+
+                <div class="form-group">
+                    <label for="password">Password</label>
+                    <input type="password" id="password" name="password" placeholder="Enter password" required>
+                </div>
+
+                <button type="submit" class="submit-btn">Sign In 🔐</button>
+            </form>
+
+            <div class="footer-link">
+                Don't have an account? <a th:href="@{/register}">Register here</a>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
