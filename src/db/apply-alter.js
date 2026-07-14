@@ -72,7 +72,53 @@ const migrationQueries = [
   `ALTER TABLE external_users DROP CONSTRAINT IF EXISTS external_users_tenant_id_external_user_id_key;`,
   `ALTER TABLE external_users DROP CONSTRAINT IF EXISTS external_users_organization_id_external_user_id_key;`,
   `ALTER TABLE external_users ADD CONSTRAINT external_users_organization_id_external_user_id_key UNIQUE (organization_id, external_user_id);`,
-  `ALTER TABLE external_users ADD CONSTRAINT external_users_tenant_id_external_user_id_key UNIQUE (tenant_id, external_user_id);`
+  `ALTER TABLE external_users ADD CONSTRAINT external_users_tenant_id_external_user_id_key UNIQUE (tenant_id, external_user_id);`,
+
+  // 6. Trigger to automatically assign general documents to all users when a new document is inserted/updated
+  `CREATE OR REPLACE FUNCTION assign_general_document_to_all_users()
+   RETURNS TRIGGER AS $$
+   BEGIN
+     IF NEW.filename = 'general.txt' OR NEW.filename LIKE 'general.%' THEN
+       INSERT INTO user_documents (user_id, document_id)
+       SELECT id, NEW.id FROM users
+       ON CONFLICT DO NOTHING;
+     END IF;
+     RETURN NEW;
+   END;
+   $$ LANGUAGE plpgsql;`,
+
+  `DROP TRIGGER IF EXISTS trg_assign_general_document ON documents;`,
+
+  `CREATE TRIGGER trg_assign_general_document
+   AFTER INSERT OR UPDATE OF filename ON documents
+   FOR EACH ROW
+   EXECUTE FUNCTION assign_general_document_to_all_users();`,
+
+  // 7. Trigger to automatically assign existing general documents to a new user when they are created
+  `CREATE OR REPLACE FUNCTION assign_existing_general_documents_to_new_user()
+   RETURNS TRIGGER AS $$
+   BEGIN
+     INSERT INTO user_documents (user_id, document_id)
+     SELECT NEW.id, id FROM documents
+     WHERE filename = 'general.txt' OR filename LIKE 'general.%'
+     ON CONFLICT DO NOTHING;
+     RETURN NEW;
+   END;
+   $$ LANGUAGE plpgsql;`,
+
+  `DROP TRIGGER IF EXISTS trg_assign_existing_general_documents ON users;`,
+
+  `CREATE TRIGGER trg_assign_existing_general_documents
+   AFTER INSERT ON users
+   FOR EACH ROW
+   EXECUTE FUNCTION assign_existing_general_documents_to_new_user();`,
+
+  // 8. One-time catch-up for existing general documents and users
+  `INSERT INTO user_documents (user_id, document_id)
+   SELECT u.id, d.id
+   FROM users u, documents d
+   WHERE d.filename = 'general.txt' OR d.filename LIKE 'general.%'
+   ON CONFLICT DO NOTHING;`
 ];
 
 async function main() {

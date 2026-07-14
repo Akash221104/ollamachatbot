@@ -127,5 +127,43 @@ ALTER TABLE documents ADD COLUMN IF NOT EXISTS owner_external_user_id TEXT DEFAU
 ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS tenant_id UUID REFERENCES organizations(id) ON DELETE CASCADE;
 ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS owner_external_user_id TEXT DEFAULT NULL;
 
+-- Automatically assign general documents to all users when a new document is inserted/updated
+CREATE OR REPLACE FUNCTION assign_general_document_to_all_users()
+RETURNS TRIGGER AS $$
+BEGIN
+  IF NEW.filename = 'general.txt' OR NEW.filename LIKE 'general.%' THEN
+    INSERT INTO user_documents (user_id, document_id)
+    SELECT id, NEW.id FROM users
+    ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_assign_general_document ON documents;
+CREATE TRIGGER trg_assign_general_document
+AFTER INSERT OR UPDATE OF filename ON documents
+FOR EACH ROW
+EXECUTE FUNCTION assign_general_document_to_all_users();
+
+-- Automatically assign existing general documents to a new user when they are created
+CREATE OR REPLACE FUNCTION assign_existing_general_documents_to_new_user()
+RETURNS TRIGGER AS $$
+BEGIN
+  INSERT INTO user_documents (user_id, document_id)
+  SELECT NEW.id, id FROM documents
+  WHERE filename = 'general.txt' OR filename LIKE 'general.%'
+  ON CONFLICT DO NOTHING;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_assign_existing_general_documents ON users;
+CREATE TRIGGER trg_assign_existing_general_documents
+AFTER INSERT ON users
+FOR EACH ROW
+EXECUTE FUNCTION assign_existing_general_documents_to_new_user();
+
+
 
 
