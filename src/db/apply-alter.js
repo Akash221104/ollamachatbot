@@ -128,9 +128,8 @@ const migrationQueries = [
   `ALTER TABLE documents ADD COLUMN IF NOT EXISTS last_error TEXT DEFAULT NULL;`,
   `ALTER TABLE documents ADD COLUMN IF NOT EXISTS processed_at TIMESTAMP DEFAULT NULL;`,
 
-  // 10. Update embedding_status check constraint on documents table
+  // 10. Update embedding_status check constraint on documents table (Dropped to support percentage updates)
   `ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_embedding_status_check;`,
-  `ALTER TABLE documents ADD CONSTRAINT documents_embedding_status_check CHECK (embedding_status IN ('PENDING', 'UPLOADING', 'PARSING', 'CHUNKING', 'EMBEDDING', 'SAVING', 'COMPLETED', 'FAILED'));`,
 
   // 11. Alter embeddings table for structured metadata
   `ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS page_number INTEGER DEFAULT NULL;`,

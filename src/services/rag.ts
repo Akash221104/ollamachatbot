@@ -191,9 +191,27 @@ export async function processDocumentJob(documentId: number): Promise<void> {
   await updateStatus('EMBEDDING (0%)');
   const { getEmbeddings } = await import('./ollama');
   const chunkTexts = chunks.map(c => c.chunk_text);
+  const embStartTime = Date.now();
   const embeddings = await getEmbeddings(chunkTexts, embeddingModel, async (current, total) => {
     const percent = Math.round((current / total) * 100);
-    await updateStatus(`EMBEDDING (${percent}%)`);
+    const elapsedMs = Date.now() - embStartTime;
+    const msPerChunk = elapsedMs / current;
+    const remainingChunks = total - current;
+    const remainingMs = remainingChunks * msPerChunk;
+    const remainingSecs = Math.ceil(remainingMs / 1000);
+    
+    let timeLabel = '';
+    if (remainingSecs > 0) {
+      if (remainingSecs >= 60) {
+        const mins = Math.floor(remainingSecs / 60);
+        const secs = remainingSecs % 60;
+        timeLabel = ` - ~${mins}m ${secs}s left`;
+      } else {
+        timeLabel = ` - ~${remainingSecs}s left`;
+      }
+    }
+    
+    await updateStatus(`EMBEDDING (${percent}%${timeLabel})`);
   });
 
   if (embeddings.length !== chunks.length) {

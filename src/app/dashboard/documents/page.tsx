@@ -14,6 +14,7 @@ export default function DocumentsPage() {
 
   // Upload state
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   
   // Assignment Modal state
   const [showAssignModal, setShowAssignModal] = useState(false);
@@ -45,6 +46,29 @@ export default function DocumentsPage() {
     fetchData();
   }, []);
 
+  // Force local state re-renders every 2 seconds for simulated PARSING percentages
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setTick(t => t + 1), 2000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Automatically poll database status every 3 seconds ONLY when documents are active
+  useEffect(() => {
+    const activeStates = ['PENDING', 'PROCESSING', 'PARSING', 'CHUNKING', 'EMBEDDING', 'SAVING'];
+    const hasActiveDocs = documents.some((doc) =>
+      activeStates.some((state) => ((doc.embedding_status as string) || '').startsWith(state))
+    );
+
+    if (!hasActiveDocs) return;
+
+    const interval = setInterval(() => {
+      fetchData();
+    }, 3000);
+
+    return () => clearInterval(interval);
+  }, [documents]);
+
   const showToast = (type: 'success' | 'error', message: string) => {
     if (type === 'success') {
       setSuccessMsg(message);
@@ -55,7 +79,7 @@ export default function DocumentsPage() {
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -66,29 +90,47 @@ export default function DocumentsPage() {
     }
 
     setUploading(true);
+    setUploadProgress(0);
     const formData = new FormData();
     formData.append('file', file);
 
-    try {
-      const res = await fetch('/api/documents/upload', {
-        method: 'POST',
-        body: formData,
-      });
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/documents/upload', true);
 
-      if (res.ok) {
+    // Track upload progress percentage
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        const percent = Math.round((event.loaded / event.total) * 100);
+        setUploadProgress(percent);
+      }
+    };
+
+    xhr.onload = () => {
+      setUploading(false);
+      setUploadProgress(null);
+      e.target.value = '';
+
+      if (xhr.status >= 200 && xhr.status < 300) {
         showToast('success', `File "${file.name}" uploaded successfully. Embeddings are processing.`);
         fetchData();
       } else {
-        const err = await res.json().catch(() => ({}));
-        showToast('error', err.error || 'Failed to upload document.');
+        let errorText = 'Failed to upload document.';
+        try {
+          const resJson = JSON.parse(xhr.responseText);
+          errorText = resJson.error || errorText;
+        } catch (_) {}
+        showToast('error', errorText);
       }
-    } catch (err) {
-      showToast('error', 'Network error during upload.');
-    } finally {
+    };
+
+    xhr.onerror = () => {
       setUploading(false);
-      // Clear input
+      setUploadProgress(null);
       e.target.value = '';
-    }
+      showToast('error', 'Network error during upload.');
+    };
+
+    xhr.send(formData);
   };
 
   const handleDeleteDoc = async (docId: number, filename: string) => {
@@ -207,7 +249,7 @@ export default function DocumentsPage() {
               display: 'inline-block'
             }}
           >
-            {uploading ? 'Processing File...' : 'Upload Document 📂+'}
+            {uploading ? (uploadProgress !== null ? `Uploading (${uploadProgress}%)...` : 'Processing...') : 'Upload Document 📂+'}
             <input
               type="file"
               accept=".txt,.pdf"
@@ -260,7 +302,14 @@ export default function DocumentsPage() {
                 let badgeText = '#9CA3AF';
                 let animationStyle: React.CSSProperties = {};
 
-                const statusStr = doc.embedding_status || 'PENDING';
+                let statusStr = (doc.embedding_status as string) || 'PENDING';
+                if (statusStr === 'PARSING') {
+                  const elapsedSecs = Math.floor((Date.now() - new Date(doc.created_at).getTime()) / 1000);
+                  // Simulate progress up to 90% over 35 seconds
+                  const simulatedPercent = Math.min(Math.round((elapsedSecs / 35) * 100), 90);
+                  statusStr = `PARSING (${simulatedPercent}%)`;
+                }
+
                 const activeStates = ['PENDING', 'PROCESSING', 'PARSING', 'CHUNKING', 'EMBEDDING', 'SAVING'];
                 const isActive = activeStates.some(state => statusStr.startsWith(state));
 
@@ -279,28 +328,73 @@ export default function DocumentsPage() {
                   badgeText = '#F87171';
                 }
 
+                // Compute progress percentage for visual progress bar
+                let percentage = 0;
+                if (statusStr.startsWith('PARSING')) {
+                  const match = statusStr.match(/PARSING\s*\((\d+)%\)/);
+                  if (match) percentage = parseInt(match[1], 10);
+                } else if (statusStr.startsWith('EMBEDDING')) {
+                  const match = statusStr.match(/EMBEDDING\s*\((\d+)%\)/);
+                  if (match) percentage = parseInt(match[1], 10);
+                } else if (statusStr === 'CHUNKING') {
+                  percentage = 5;
+                } else if (statusStr === 'SAVING') {
+                  percentage = 95;
+                } else if (statusStr === 'COMPLETED') {
+                  percentage = 100;
+                }
+
                 const assignedList = doc.assignedUsers && doc.assignedUsers.length > 0
                   ? doc.assignedUsers.map((u) => u.name).join(', ')
                   : 'None';
+
+                const isActiveOrCompleted = isActive || statusStr === 'COMPLETED';
 
                 return (
                   <tr key={doc.id}>
                     <td style={{ fontWeight: '600', color: 'white' }}>{doc.filename}</td>
                     <td>{uploadDate}</td>
                     <td>
-                      <span style={{
-                        display: 'inline-block',
-                        padding: '4px 10px',
-                        borderRadius: '6px',
-                        background: badgeBg,
-                        border: `1px solid ${badgeBorder}`,
-                        color: badgeText,
-                        fontSize: '0.8rem',
-                        fontWeight: '600',
-                        ...animationStyle
-                      }}>
-                        {statusStr}
-                      </span>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', minWidth: '170px' }}>
+                        <span style={{
+                          display: 'inline-block',
+                          alignSelf: 'flex-start',
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          background: badgeBg,
+                          border: `1px solid ${badgeBorder}`,
+                          color: badgeText,
+                          fontSize: '0.8rem',
+                          fontWeight: '600',
+                          ...animationStyle
+                        }}>
+                          {statusStr}
+                        </span>
+                        
+                        {isActiveOrCompleted && (
+                          <div style={{
+                            width: '100%',
+                            height: '5px',
+                            background: 'rgba(255, 255, 255, 0.08)',
+                            borderRadius: '3px',
+                            overflow: 'hidden',
+                            border: '1px solid rgba(255, 255, 255, 0.04)'
+                          }}>
+                            <div style={{
+                              width: `${percentage}%`,
+                              height: '100%',
+                              background: statusStr === 'COMPLETED'
+                                ? 'linear-gradient(90deg, #10B981, #34D399)'
+                                : 'linear-gradient(90deg, var(--primary), var(--secondary))',
+                              borderRadius: '3px',
+                              transition: 'width 0.4s cubic-bezier(0.4, 0, 0.2, 1)',
+                              boxShadow: statusStr === 'COMPLETED'
+                                ? '0 0 6px rgba(16, 185, 129, 0.3)'
+                                : '0 0 6px rgba(99, 102, 241, 0.3)'
+                            }} />
+                          </div>
+                        )}
+                      </div>
                     </td>
                     <td style={{ maxWidth: '280px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={assignedList}>
                       {assignedList}
