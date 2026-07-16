@@ -118,7 +118,48 @@ const migrationQueries = [
    SELECT u.id, d.id
    FROM users u, documents d
    WHERE d.filename = 'general.txt' OR d.filename LIKE 'general.%'
-   ON CONFLICT DO NOTHING;`
+   ON CONFLICT DO NOTHING;`,
+
+  // 9. Alter documents table for Docling integration
+  `ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_filename_key;`,
+  `ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_size INTEGER DEFAULT NULL;`,
+  `ALTER TABLE documents ADD COLUMN IF NOT EXISTS mime_type TEXT DEFAULT NULL;`,
+  `ALTER TABLE documents ADD COLUMN IF NOT EXISTS retry_count INTEGER DEFAULT 0;`,
+  `ALTER TABLE documents ADD COLUMN IF NOT EXISTS last_error TEXT DEFAULT NULL;`,
+  `ALTER TABLE documents ADD COLUMN IF NOT EXISTS processed_at TIMESTAMP DEFAULT NULL;`,
+
+  // 10. Update embedding_status check constraint on documents table
+  `ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_embedding_status_check;`,
+  `ALTER TABLE documents ADD CONSTRAINT documents_embedding_status_check CHECK (embedding_status IN ('PENDING', 'UPLOADING', 'PARSING', 'CHUNKING', 'EMBEDDING', 'SAVING', 'COMPLETED', 'FAILED'));`,
+
+  // 11. Alter embeddings table for structured metadata
+  `ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS page_number INTEGER DEFAULT NULL;`,
+  `ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS heading TEXT DEFAULT NULL;`,
+  `ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS chunk_type TEXT DEFAULT NULL;`,
+  `ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT NULL;`,
+
+  // 12. Create processing_jobs table
+  `CREATE TABLE IF NOT EXISTS processing_jobs (
+     id SERIAL PRIMARY KEY,
+     document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+     status TEXT CHECK (status IN ('QUEUED', 'PROCESSING', 'COMPLETED', 'FAILED')) DEFAULT 'QUEUED',
+     attempts INTEGER DEFAULT 0,
+     last_error TEXT DEFAULT NULL,
+     started_at TIMESTAMP DEFAULT NULL,
+     finished_at TIMESTAMP DEFAULT NULL,
+     created_at TIMESTAMP DEFAULT NOW()
+  );`,
+
+  // 13. Create document_metrics table
+  `CREATE TABLE IF NOT EXISTS document_metrics (
+     document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+     page_count INTEGER,
+     chunk_count INTEGER,
+     processing_time_ms INTEGER,
+     embedding_model TEXT,
+     parser TEXT,
+     created_at TIMESTAMP DEFAULT NOW()
+  );`
 ];
 
 async function main() {
@@ -128,7 +169,8 @@ async function main() {
     try {
       await pool.query(sql);
     } catch (err) {
-      console.warn(`Query warning (might be columns already existing): ${err.message}`);
+      console.error(`Migration query failed for: ${sql.slice(0, 100)}...`);
+      console.error(err);
     }
   }
   

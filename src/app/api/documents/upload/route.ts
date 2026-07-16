@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '../../../../lib/auth';
 import { query } from '../../../../lib/db';
-import { ingestDocument, generateSHA256 } from '../../../../services/rag';
+import { ingestDocument } from '../../../../services/rag';
 
 export async function POST(request: Request) {
   try {
@@ -17,33 +17,43 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'No file provided' }, { status: 400 });
     }
 
-    if (!file.name.toLowerCase().endsWith('.txt')) {
+    const filenameLower = file.name.toLowerCase();
+    const isPdf = filenameLower.endsWith('.pdf');
+    const isTxt = filenameLower.endsWith('.txt');
+
+    if (!isPdf && !isTxt) {
       return NextResponse.json(
-        { error: 'Only .txt files are supported' },
+        { error: 'Only .txt and .pdf files are supported' },
         { status: 400 }
       );
     }
 
-    const text = await file.text();
-    const hash = generateSHA256(text);
+    // Validate MIME type to prevent malicious renames
+    const mimeType = file.type;
+    const allowedMimeTypes = ['application/pdf', 'text/plain'];
+    if (mimeType && mimeType !== '') {
+      if (!allowedMimeTypes.includes(mimeType)) {
+        return NextResponse.json(
+          { error: `Invalid file MIME type: ${mimeType}. Only text/plain and application/pdf are allowed.` },
+          { status: 400 }
+        );
+      }
+    }
 
-    // 1. Check if hash already exists (duplicate checking)
-    const duplicateCheck = await query(
-      'SELECT id, filename FROM documents WHERE file_hash = $1',
-      [hash]
-    );
+    // Read file into Buffer
+    const arrayBuffer = await file.arrayBuffer();
+    const fileBuffer = Buffer.from(arrayBuffer);
+    const resolvedMime = mimeType || (isPdf ? 'application/pdf' : 'text/plain');
 
-    if (duplicateCheck.rowCount && duplicateCheck.rowCount > 0) {
+    // Perform ingestion (saving to disk, database entry & queueing)
+    const result = await ingestDocument(file.name, fileBuffer, resolvedMime, session.userId);
+
+    if (result.status === 'skipped') {
       return NextResponse.json(
         { error: 'Document already exists' },
         { status: 409 }
       );
     }
-
-    // 2. Perform ingestion
-    // Ingests file, writes to disk, chunks, generates embeddings, and sets state to COMPLETED
-    const embeddingModel = process.env.OLLAMA_EMBEDDING_MODEL || 'bge-m3';
-    const result = await ingestDocument(file.name, text, session.userId, embeddingModel);
 
     // Fetch the inserted document details to return
     const docQuery = await query(
@@ -58,15 +68,16 @@ export async function POST(request: Request) {
       [
         session.userId,
         'Document Uploaded',
-        JSON.stringify({ filename: file.name })
+        JSON.stringify({ filename: file.name, status: 'QUEUED' })
       ]
     );
 
-    return NextResponse.json({ document: docRecord });
+    // Return HTTP 202 Accepted
+    return NextResponse.json({ document: docRecord }, { status: 202 });
   } catch (error: any) {
     console.error('[API Document Upload] Error:', error.message);
     return NextResponse.json(
-      { error: 'Internal server error during document processing.' },
+      { error: error.message || 'Internal server error during document processing.' },
       { status: 500 }
     );
   }

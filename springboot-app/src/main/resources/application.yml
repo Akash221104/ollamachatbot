@@ -23,5 +23,5 @@ spring:
 
 # RAG Chatbot Integration Settings
 rag:
-  url: http://localhost:3000
+  url: http://localhost:3002
   api-key: ORG_DLTX831QKRBKB1V3

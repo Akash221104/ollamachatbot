@@ -198,6 +198,27 @@ export default function ChatPage() {
         {lines.map((line, idx) => {
           const trimmed = line.trim();
           
+          // Check if it is a heading (starts with '#', '##', etc.)
+          if (trimmed.startsWith('#')) {
+            const match = trimmed.match(/^(#{1,6})\s+(.*)$/);
+            if (match) {
+              const level = match[1].length;
+              const headingText = match[2].trim();
+              const fontSize = level === 1 ? '1.5rem' : level === 2 ? '1.3rem' : level === 3 ? '1.15rem' : '1.0rem';
+              return (
+                <div key={idx} style={{ 
+                  fontSize, 
+                  fontWeight: '700', 
+                  color: 'var(--text-primary)', 
+                  marginTop: '10px',
+                  marginBottom: '4px'
+                }}>
+                  {renderLineWithBold(headingText)}
+                </div>
+              );
+            }
+          }
+          
           // Check if it is a list bullet (starts with '* ' or '- ' - note the space)
           if (trimmed.startsWith('* ') || trimmed.startsWith('- ')) {
             const listContent = trimmed.substring(2).trim();

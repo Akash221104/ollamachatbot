@@ -247,6 +247,69 @@ export async function getEmbedding(text: string, model: string = 'bge-m3'): Prom
   return getEmbeddingHelper(text, model, new Set<string>());
 }
 
+export async function getEmbeddings(
+  texts: string[],
+  model: string = 'bge-m3',
+  onProgress?: (current: number, total: number) => Promise<void> | void
+): Promise<number[][]> {
+  if (texts.length === 0) return [];
+  
+  const BATCH_SIZE = 25;
+  const embeddings: number[][] = [];
+  
+  for (let i = 0; i < texts.length; i += BATCH_SIZE) {
+    const batch = texts.slice(i, i + BATCH_SIZE);
+    const batchEmbeddings = await getEmbeddingsHelper(batch, model, new Set<string>());
+    embeddings.push(...batchEmbeddings);
+    
+    if (onProgress) {
+      await onProgress(Math.min(i + BATCH_SIZE, texts.length), texts.length);
+    }
+  }
+  
+  return embeddings;
+}
+
+/**
+ * Helper for batch embedding generation with fallbacks.
+ */
+async function getEmbeddingsHelper(texts: string[], model: string, triedModels: Set<string>): Promise<number[][]> {
+  triedModels.add(model);
+  try {
+    try {
+      const response = await makeOllamaRequest('/api/embed', { 
+        model, 
+        input: texts,
+        keep_alive: getOllamaKeepAlive()
+      });
+      if (response.embeddings && Array.isArray(response.embeddings)) {
+        return response.embeddings;
+      }
+    } catch (e: any) {
+      console.warn(`Ollama batch /api/embed with ${model} failed: ${e.message}. Falling back to sequential embeddings...`);
+    }
+
+    // Fallback: If batch /api/embed fails, get embeddings sequentially
+    const embeddings: number[][] = [];
+    for (const text of texts) {
+      const emb = await getEmbeddingHelper(text, model, new Set(triedModels));
+      embeddings.push(emb);
+    }
+    return embeddings;
+  } catch (error: any) {
+    console.error(`Error generating batch embeddings with model "${model}":`, error.message);
+    const available = await getAvailableModels();
+    if (available.length > 0) {
+      const untried = available.find(m => !triedModels.has(m));
+      if (untried) {
+        console.warn(`Attempting batch embedding generation using fallback model "${untried}"...`);
+        return getEmbeddingsHelper(texts, untried, triedModels);
+      }
+    }
+    throw error;
+  }
+}
+
 /**
  * Helper with retry logic and fallback models if preferred bge-m3 is not available.
  */

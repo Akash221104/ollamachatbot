@@ -39,3 +39,14 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+venv/
+__pycache__/
+*.pyc
+.env
+
+# User uploads
+/uploads/
+
+# Spring Boot build outputs
+**/target/

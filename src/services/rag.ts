@@ -18,32 +18,34 @@ export interface IngestResult {
 }
 
 /**
- * Computes SHA-256 hash of document content.
+ * Computes SHA-256 hash of document buffer or text.
  */
-export function generateSHA256(content: string): string {
+export function generateSHA256(content: string | Buffer): string {
   return crypto.createHash('sha256').update(content).digest('hex');
 }
 
 /**
- * Ingests a text document into the platform.
- * Saves the file to the uploads directory, creates database records,
- * and generates vector chunks.
+ * Enqueues a document upload into the platform.
+ * Saves the file to a partitioned uploads directory, creates database records in PENDING status,
+ * and creates a queued entry in the processing_jobs table.
  */
 export async function ingestDocument(
   filename: string,
-  fullText: string,
-  uploadedBy: string | null = null,
-  embeddingModel: string = process.env.OLLAMA_EMBEDDING_MODEL || 'bge-m3'
+  fileContent: string | Buffer,
+  mimeType: string,
+  uploadedBy: string | null = null
 ): Promise<IngestResult> {
-  const hash = generateSHA256(fullText);
+  const isBuffer = Buffer.isBuffer(fileContent);
+  const hash = generateSHA256(fileContent);
+  const fileSize = isBuffer ? fileContent.length : Buffer.byteLength(fileContent, 'utf8');
 
-  // 1. Check if a document with the same hash exists
+  // 1. Check if a document with the same hash, size, and mime type exists
   const existingByHash = await query(
-    'SELECT id, filename FROM documents WHERE file_hash = $1',
-    [hash]
+    'SELECT id, filename FROM documents WHERE file_hash = $1 AND file_size = $2 AND mime_type = $3',
+    [hash, fileSize, mimeType]
   );
   if (existingByHash.rowCount && existingByHash.rowCount > 0) {
-    console.log(`[RAG] Duplicate content detected for "${filename}" (matches existing document: "${existingByHash.rows[0].filename}"). Skipping.`);
+    console.log(`[RAG] Duplicate content detected for "${filename}" (matches existing document ID: ${existingByHash.rows[0].id}). Skipping.`);
     const existingId = existingByHash.rows[0].id;
     // Ensure it's assigned to the user if uploadedBy is provided
     if (uploadedBy) {
@@ -55,19 +57,35 @@ export async function ingestDocument(
     return { documentId: existingId, status: 'skipped' };
   }
 
-  // 2. Ensure uploads directory exists and write the file
-  const uploadsDir = path.join(process.cwd(), 'uploads');
-  if (!fs.existsSync(uploadsDir)) {
-    fs.mkdirSync(uploadsDir, { recursive: true });
+  // 2. Partition uploads folder structure by Date (uploads/YYYY/MM/)
+  const now = new Date();
+  const year = now.getFullYear().toString();
+  const month = (now.getMonth() + 1).toString().padStart(2, '0');
+  const relativeDir = path.join('uploads', year, month);
+  const absoluteDir = path.join(process.cwd(), relativeDir);
+  
+  if (!fs.existsSync(absoluteDir)) {
+    fs.mkdirSync(absoluteDir, { recursive: true });
   }
-  const filePath = path.join(uploadsDir, filename);
-  fs.writeFileSync(filePath, fullText, 'utf8');
 
-  // 3. Create document record with PENDING/PROCESSING status
+  // Generate unique UUID name to prevent collisions on disk
+  const fileUuid = crypto.randomUUID();
+  const extension = path.extname(filename);
+  const storageFilename = `${fileUuid}${extension}`;
+  const filePath = path.join(absoluteDir, storageFilename);
+
+  // Write file to disk
+  if (isBuffer) {
+    fs.writeFileSync(filePath, fileContent);
+  } else {
+    fs.writeFileSync(filePath, fileContent as string, 'utf8');
+  }
+
+  // 3. Create document record with PENDING embedding status
   const insertDocRes = await query(
-    `INSERT INTO documents (filename, file_path, file_hash, status, embedding_status, uploaded_by)
-     VALUES ($1, $2, $3, 'ACTIVE', 'PROCESSING', $4) RETURNING id`,
-    [filename, filePath, hash, uploadedBy]
+    `INSERT INTO documents (filename, file_path, file_hash, file_size, mime_type, status, embedding_status, uploaded_by)
+     VALUES ($1, $2, $3, $4, $5, 'ACTIVE', 'PENDING', $6) RETURNING id`,
+    [filename, filePath, hash, fileSize, mimeType, uploadedBy]
   );
   const documentId = insertDocRes.rows[0].id;
 
@@ -79,43 +97,171 @@ export async function ingestDocument(
     );
   }
 
-  // 5. Chunk text and generate embeddings
-  const chunks = chunkText(fullText);
-  console.log(`[RAG] Document "${filename}" split into ${chunks.length} chunks. Generating embeddings using ${embeddingModel}...`);
+  // 5. Enqueue in processing_jobs table
+  await query(
+    'INSERT INTO processing_jobs (document_id, status) VALUES ($1, \'QUEUED\')',
+    [documentId]
+  );
 
-  const client = await getClient();
-  try {
-    await client.query('BEGIN');
-    for (let i = 0; i < chunks.length; i++) {
-      const chunk = chunks[i];
-      const embedding = await getEmbedding(chunk, embeddingModel);
-      const vectorStr = '[' + embedding.join(',') + ']';
+  console.log(`[RAG] Document "${filename}" enqueued successfully with ID ${documentId}.`);
+  return { documentId, status: 'inserted' };
+}
 
-      await client.query(
-        `INSERT INTO embeddings (document_id, chunk_index, chunk_text, embedding)
-         VALUES ($1, $2, $3, $4::vector)`,
-        [documentId, i, chunk, vectorStr]
+/**
+ * Core processing pipeline, executed solely by the background queue worker.
+ * Handles PDF parsing with Docling, plain text processing, batch embeddings, and batch inserts.
+ */
+export async function processDocumentJob(documentId: number): Promise<void> {
+  const startTime = Date.now();
+  
+  // 1. Retrieve document details
+  const docQuery = await query(
+    'SELECT id, filename, file_path, mime_type, uploaded_by FROM documents WHERE id = $1',
+    [documentId]
+  );
+  if (!docQuery.rowCount || docQuery.rowCount === 0) {
+    throw new Error(`Document with ID ${documentId} not found`);
+  }
+
+  const { filename, file_path, mime_type } = docQuery.rows[0];
+  const embeddingModel = process.env.OLLAMA_EMBEDDING_MODEL || 'bge-m3';
+  
+  let chunks: any[] = [];
+  let pageCount = 1;
+  let parserName = 'plain-text';
+  let parserVer = 'n/a';
+
+  console.log(`[RAG Worker] Starting ingestion process for document ID ${documentId}: "${filename}"`);
+
+  // Helper function to update granular status
+  const updateStatus = async (status: string, errMessage: string | null = null) => {
+    await query(
+      'UPDATE documents SET embedding_status = $1 WHERE id = $2',
+      [status, documentId]
+    );
+    if (status === 'COMPLETED' || status === 'FAILED') {
+      await query(
+        'UPDATE documents SET processed_at = NOW(), last_error = $1 WHERE id = $2',
+        [errMessage, documentId]
       );
     }
-    await client.query('COMMIT');
+  };
 
-    // Update status to COMPLETED
-    await query(
-      "UPDATE documents SET embedding_status = 'COMPLETED' WHERE id = $1",
-      [documentId]
+  // 2. Parse & Chunker Phase
+  const isPdf = mime_type === 'application/pdf' || filename.toLowerCase().endsWith('.pdf');
+  
+  if (isPdf) {
+    await updateStatus('PARSING');
+    const { parsePdf } = await import('../lib/pdfParser');
+    const parsedDoc = await parsePdf(file_path);
+    
+    await updateStatus('CHUNKING');
+    const { chunkParsedElements } = await import('../utils/chunker');
+    chunks = chunkParsedElements(parsedDoc);
+    pageCount = parsedDoc.pageCount;
+    parserName = parsedDoc.parser;
+    parserVer = parsedDoc.parserVersion;
+  } else {
+    // Plain text processing
+    await updateStatus('CHUNKING');
+    const textContent = fs.readFileSync(file_path, 'utf8');
+    const { chunkText } = await import('../utils/chunker');
+    const rawTextChunks = chunkText(textContent);
+    
+    chunks = rawTextChunks.map((text, idx) => ({
+      chunk_text: text,
+      chunk_index: idx,
+      page_number: 1,
+      heading: null,
+      chunk_type: 'paragraph',
+      metadata: {
+        page_start: 1,
+        page_end: 1,
+        parser: 'plain-text',
+        parser_version: '1.0'
+      }
+    }));
+  }
+
+  if (chunks.length === 0) {
+    throw new Error('No extractable text found.');
+  }
+
+  // 3. Batch Embeddings Generation Phase
+  await updateStatus('EMBEDDING (0%)');
+  const { getEmbeddings } = await import('./ollama');
+  const chunkTexts = chunks.map(c => c.chunk_text);
+  const embeddings = await getEmbeddings(chunkTexts, embeddingModel, async (current, total) => {
+    const percent = Math.round((current / total) * 100);
+    await updateStatus(`EMBEDDING (${percent}%)`);
+  });
+
+  if (embeddings.length !== chunks.length) {
+    throw new Error(`Embedding count mismatch. Generated ${embeddings.length} but expected ${chunks.length}.`);
+  }
+
+  // 4. Batch Ingest & Telemetry Saving Phase
+  await updateStatus('SAVING');
+  const client = await getClient();
+  
+  try {
+    await client.query('BEGIN');
+    
+    // Clear any existing embeddings to prevent duplicates on retries
+    await client.query('DELETE FROM embeddings WHERE document_id = $1', [documentId]);
+
+    // Build parameterized batch insert statement
+    const valuePlaceholders: string[] = [];
+    const values: any[] = [];
+    let paramCounter = 1;
+
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      const emb = embeddings[i];
+      const vectorStr = '[' + emb.join(',') + ']';
+      const metadataStr = chunk.metadata ? JSON.stringify(chunk.metadata) : null;
+
+      valuePlaceholders.push(`($${paramCounter}, $${paramCounter+1}, $${paramCounter+2}, $${paramCounter+3}::vector, $${paramCounter+4}, $${paramCounter+5}, $${paramCounter+6}, $${paramCounter+7})`);
+      values.push(
+        documentId,
+        chunk.chunk_index,
+        chunk.chunk_text,
+        vectorStr,
+        chunk.page_number,
+        chunk.heading,
+        chunk.chunk_type,
+        metadataStr
+      );
+      paramCounter += 8;
+    }
+
+    const insertSql = `
+      INSERT INTO embeddings (document_id, chunk_index, chunk_text, embedding, page_number, heading, chunk_type, metadata)
+      VALUES ${valuePlaceholders.join(',')}
+    `;
+    await client.query(insertSql, values);
+
+    // Save Ingestion Telemetry Metrics
+    const processTime = Date.now() - startTime;
+    await client.query(
+      `INSERT INTO document_metrics (document_id, page_count, chunk_count, processing_time_ms, embedding_model, parser)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (document_id) DO UPDATE
+       SET page_count = EXCLUDED.page_count,
+           chunk_count = EXCLUDED.chunk_count,
+           processing_time_ms = EXCLUDED.processing_time_ms,
+           embedding_model = EXCLUDED.embedding_model,
+           parser = EXCLUDED.parser`,
+      [documentId, pageCount, chunks.length, processTime, embeddingModel, `${parserName}@${parserVer}`]
     );
 
-    console.log(`[RAG] Successfully ingested "${filename}" with ${chunks.length} chunks.`);
-    return { documentId, status: 'inserted' };
+    await client.query('COMMIT');
+    
+    // Set status to COMPLETED
+    await updateStatus('COMPLETED');
+    console.log(`[RAG Worker] Successfully ingested "${filename}" with ${chunks.length} chunks.`);
   } catch (error) {
     await client.query('ROLLBACK');
-    console.error(`[RAG] Ingestion failed for "${filename}":`, error);
-    
-    // Update status to FAILED
-    await query(
-      "UPDATE documents SET embedding_status = 'FAILED' WHERE id = $1",
-      [documentId]
-    );
     throw error;
   } finally {
     client.release();

@@ -59,8 +59,9 @@ export default function DocumentsPage() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.name.toLowerCase().endsWith('.txt')) {
-      showToast('error', 'Only .txt files are supported.');
+    const fileNameLower = file.name.toLowerCase();
+    if (!fileNameLower.endsWith('.txt') && !fileNameLower.endsWith('.pdf')) {
+      showToast('error', 'Only .txt and .pdf files are supported.');
       return;
     }
 
@@ -189,7 +190,7 @@ export default function DocumentsPage() {
           <h1 className="dashboard-title" style={{ fontSize: '2.2rem', fontWeight: '800', textAlign: 'left', marginBottom: '8px' }}>
             Documents
           </h1>
-          <p style={{ color: 'var(--text-secondary)' }}>Upload knowledge base text documents and map user permissions.</p>
+          <p style={{ color: 'var(--text-secondary)' }}>Upload knowledge base text or PDF documents and map user permissions.</p>
         </div>
         
         <div>
@@ -209,7 +210,7 @@ export default function DocumentsPage() {
             {uploading ? 'Processing File...' : 'Upload Document 📂+'}
             <input
               type="file"
-              accept=".txt"
+              accept=".txt,.pdf"
               onChange={handleFileUpload}
               disabled={uploading}
               style={{ display: 'none' }}
@@ -246,7 +247,7 @@ export default function DocumentsPage() {
             {documents.length === 0 ? (
               <tr>
                 <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '30px' }}>
-                  No documents found. Upload a .txt file to begin.
+                  No documents found. Upload a .txt or .pdf file to begin.
                 </td>
               </tr>
             ) : (
@@ -259,16 +260,20 @@ export default function DocumentsPage() {
                 let badgeText = '#9CA3AF';
                 let animationStyle: React.CSSProperties = {};
 
-                if (doc.embedding_status === 'PROCESSING') {
+                const statusStr = doc.embedding_status || 'PENDING';
+                const activeStates = ['PENDING', 'PROCESSING', 'PARSING', 'CHUNKING', 'EMBEDDING', 'SAVING'];
+                const isActive = activeStates.some(state => statusStr.startsWith(state));
+
+                if (isActive) {
                   badgeBg = 'rgba(59, 130, 246, 0.15)';
                   badgeBorder = 'rgba(59, 130, 246, 0.3)';
                   badgeText = '#60A5FA';
                   animationStyle = { animation: 'pulseGlow 2s infinite ease-in-out' };
-                } else if (doc.embedding_status === 'COMPLETED') {
+                } else if (statusStr === 'COMPLETED') {
                   badgeBg = 'rgba(16, 185, 129, 0.15)';
                   badgeBorder = 'rgba(16, 185, 129, 0.3)';
                   badgeText = '#34D399';
-                } else if (doc.embedding_status === 'FAILED') {
+                } else if (statusStr === 'FAILED') {
                   badgeBg = 'rgba(239, 110, 110, 0.15)';
                   badgeBorder = 'rgba(239, 110, 110, 0.3)';
                   badgeText = '#F87171';
@@ -294,7 +299,7 @@ export default function DocumentsPage() {
                         fontWeight: '600',
                         ...animationStyle
                       }}>
-                        {doc.embedding_status}
+                        {statusStr}
                       </span>
                     </td>
                     <td style={{ maxWidth: '280px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={assignedList}>
