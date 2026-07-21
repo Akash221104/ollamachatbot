@@ -191,59 +191,183 @@ export default function ChatPage() {
     });
   };
 
+  const parseMarkdown = (text: string) => {
+    const lines = text.split('\n');
+    const blocks: any[] = [];
+    let currentTable: { headers: string[]; rows: string[][] } | null = null;
+    let currentList: { type: 'ul' | 'ol'; items: string[] } | null = null;
+
+    const flushList = () => {
+      if (currentList) {
+        blocks.push({ type: 'list', listType: currentList.type, items: currentList.items });
+        currentList = null;
+      }
+    };
+
+    const flushTable = () => {
+      if (currentTable) {
+        blocks.push({ type: 'table', headers: currentTable.headers, rows: currentTable.rows });
+        currentTable = null;
+      }
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      // Check for Table Row
+      if (trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length > 1) {
+        flushList();
+        const cells = trimmed
+          .split('|')
+          .slice(1, -1)
+          .map(c => c.trim());
+
+        const isSeparator = cells.every(c => /^[:-]+$/.test(c));
+
+        if (isSeparator) {
+          continue;
+        }
+
+        if (!currentTable) {
+          currentTable = { headers: cells, rows: [] };
+        } else {
+          currentTable.rows.push(cells);
+        }
+        continue;
+      } else {
+        flushTable();
+      }
+
+      // Check for Headings
+      if (trimmed.startsWith('#')) {
+        flushList();
+        const match = trimmed.match(/^(#{1,6})\s+(.*)$/);
+        if (match) {
+          blocks.push({ type: 'heading', level: match[1].length, text: match[2].trim() });
+          continue;
+        }
+      }
+
+      // Check for Unordered List
+      if (trimmed.startsWith('* ') || trimmed.startsWith('- ')) {
+        const itemText = trimmed.substring(2).trim();
+        if (!currentList || currentList.type !== 'ul') {
+          flushList();
+          currentList = { type: 'ul', items: [itemText] };
+        } else {
+          currentList.items.push(itemText);
+        }
+        continue;
+      }
+
+      // Check for Ordered List
+      const olMatch = trimmed.match(/^(\d+)\.\s+(.*)$/);
+      if (olMatch) {
+        const itemText = olMatch[2].trim();
+        if (!currentList || currentList.type !== 'ol') {
+          flushList();
+          currentList = { type: 'ol', items: [itemText] };
+        } else {
+          currentList.items.push(itemText);
+        }
+        continue;
+      }
+
+      // Normal paragraph line
+      if (trimmed === '') {
+        flushList();
+        blocks.push({ type: 'empty' });
+      } else {
+        flushList();
+        blocks.push({ type: 'paragraph', text: line });
+      }
+    }
+
+    flushList();
+    flushTable();
+
+    return blocks;
+  };
+
   const renderMessageText = (content: string) => {
-    const lines = content.split('\n');
+    const blocks = parseMarkdown(content);
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-        {lines.map((line, idx) => {
-          const trimmed = line.trim();
-          
-          // Check if it is a heading (starts with '#', '##', etc.)
-          if (trimmed.startsWith('#')) {
-            const match = trimmed.match(/^(#{1,6})\s+(.*)$/);
-            if (match) {
-              const level = match[1].length;
-              const headingText = match[2].trim();
-              const fontSize = level === 1 ? '1.5rem' : level === 2 ? '1.3rem' : level === 3 ? '1.15rem' : '1.0rem';
-              return (
-                <div key={idx} style={{ 
-                  fontSize, 
-                  fontWeight: '700', 
-                  color: 'var(--text-primary)', 
-                  marginTop: '10px',
-                  marginBottom: '4px'
-                }}>
-                  {renderLineWithBold(headingText)}
-                </div>
-              );
-            }
-          }
-          
-          // Check if it is a list bullet (starts with '* ' or '- ' - note the space)
-          if (trimmed.startsWith('* ') || trimmed.startsWith('- ')) {
-            const listContent = trimmed.substring(2).trim();
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        {blocks.map((block, idx) => {
+          if (block.type === 'heading') {
+            const fontSize = block.level === 1 ? '1.5rem' : block.level === 2 ? '1.3rem' : block.level === 3 ? '1.15rem' : '1.0rem';
             return (
-              <li key={idx} style={{ marginLeft: '16px', listStyleType: 'disc', color: 'var(--text-secondary)' }}>
-                {renderLineWithBold(listContent)}
-              </li>
-            );
-          }
-          
-          // Check if it is a numbered list (e.g. '1. ')
-          if (/^\d+\.\s/.test(trimmed)) {
-            const numContent = trimmed.replace(/^\d+\.\s/, '').trim();
-            const match = trimmed.match(/^(\d+\.)/);
-            const prefix = match ? match[1] + ' ' : '';
-            return (
-              <div key={idx} style={{ marginLeft: '16px', color: 'var(--text-secondary)' }}>
-                <strong>{prefix}</strong>{renderLineWithBold(numContent)}
+              <div key={idx} style={{ 
+                fontSize, 
+                fontWeight: '700', 
+                color: 'var(--text-primary)', 
+                marginTop: '12px',
+                marginBottom: '4px'
+              }}>
+                {renderLineWithBold(block.text)}
               </div>
             );
           }
-          
-          if (trimmed === '') return <div key={idx} style={{ height: '8px' }}></div>;
-          
-          return <p key={idx} style={{ margin: 0 }}>{renderLineWithBold(line)}</p>;
+
+          if (block.type === 'list') {
+            if (block.listType === 'ul') {
+              return (
+                <ul key={idx} style={{ margin: '4px 0 4px 16px', padding: 0, listStyleType: 'disc' }}>
+                  {block.items.map((item: string, itemIdx: number) => (
+                    <li key={itemIdx} style={{ color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      {renderLineWithBold(item)}
+                    </li>
+                  ))}
+                </ul>
+              );
+            } else {
+              return (
+                <ol key={idx} style={{ margin: '4px 0 4px 16px', padding: 0, listStyleType: 'decimal' }}>
+                  {block.items.map((item: string, itemIdx: number) => (
+                    <li key={itemIdx} style={{ color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      {renderLineWithBold(item)}
+                    </li>
+                  ))}
+                </ol>
+              );
+            }
+          }
+
+          if (block.type === 'table') {
+            return (
+              <div key={idx} style={{ overflowX: 'auto', margin: '12px 0', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem', color: 'var(--text-primary)' }}>
+                  <thead>
+                    <tr style={{ background: 'rgba(255,255,255,0.04)', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                      {block.headers.map((h: string, i: number) => (
+                        <th key={i} style={{ padding: '10px 14px', textAlign: 'left', fontWeight: '600' }}>
+                          {renderLineWithBold(h)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row: string[], rowIdx: number) => (
+                      <tr key={rowIdx} style={{ borderBottom: rowIdx === block.rows.length - 1 ? 'none' : '1px solid rgba(255,255,255,0.04)' }}>
+                        {row.map((cell: string, cellIdx: number) => (
+                          <td key={cellIdx} style={{ padding: '10px 14px', color: 'var(--text-secondary)' }}>
+                            {renderLineWithBold(cell)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          }
+
+          if (block.type === 'empty') {
+            return <div key={idx} style={{ height: '6px' }}></div>;
+          }
+
+          return <p key={idx} style={{ margin: 0, lineHeight: '1.5' }}>{renderLineWithBold(block.text)}</p>;
         })}
       </div>
     );

@@ -36,7 +36,7 @@ export function makeOllamaRequest(path: string, body: any, signal?: AbortSignal)
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(bodyStr),
         },
-        timeout: 10000, // 10 seconds timeout
+        timeout: 120000, // 120 seconds timeout
         ...(isHttps ? { rejectUnauthorized: false } : {}),
       };
 

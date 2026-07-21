@@ -94,7 +94,7 @@ public class HomeController {
         }
 
         String username = authentication.getName();
-        UserEntity user = userRepository.findByUsername(username)
+        UserEntity user = userRepository.findByUsernameIgnoreCaseOrEmailIgnoreCase(username, username)
                 .orElseThrow(() -> new RuntimeException("Logged in user not found in database: " + username));
 
         // Get the short-lived Widget JWT from Next.js RAG SaaS Platform

@@ -21,7 +21,10 @@ export interface ParsedElement {
 export function parsePdf(pdfPath: string): Promise<ParsedDocument> {
   return new Promise((resolve, reject) => {
     // Read configuration from environment variables with fallback defaults
-    const pythonPath = process.env.PYTHON_EXECUTABLE || path.join(process.cwd(), 'venv', 'Scripts', 'python.exe');
+    const defaultPython = process.platform === 'win32'
+      ? path.join(process.cwd(), 'venv', 'Scripts', 'python.exe')
+      : path.join(process.cwd(), 'venv', 'bin', 'python');
+    const pythonPath = process.env.PYTHON_EXECUTABLE || defaultPython;
     const scriptPath = process.env.DOCLING_SCRIPT || path.join(process.cwd(), 'scripts', 'parse_pdf.py');
 
     console.log(`[pdfParser] Spawning python parser: "${pythonPath}" with script "${scriptPath}" on file "${pdfPath}"`);

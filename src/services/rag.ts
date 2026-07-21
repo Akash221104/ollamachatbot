@@ -124,14 +124,29 @@ export async function processDocumentJob(documentId: number): Promise<void> {
   }
 
   const { filename, file_path, mime_type } = docQuery.rows[0];
-  const embeddingModel = process.env.OLLAMA_EMBEDDING_MODEL || 'bge-m3';
+
+  // Resolve active AI experiment configuration dynamically
+  const configQuery = await query(
+    'SELECT * FROM rag_experiment_configs WHERE is_active = true LIMIT 1'
+  );
+  const activeConfig = configQuery.rowCount && configQuery.rowCount > 0 ? configQuery.rows[0] : null;
+
+  const embeddingModel = activeConfig?.embedding_model || process.env.OLLAMA_EMBEDDING_MODEL || 'bge-m3';
+  const chunkingStrategy = activeConfig?.chunking_strategy || 'semantic_size_aware';
+  const chunkTargetTokens = activeConfig?.chunk_target_tokens || 450;
+  const chunkOverlap = activeConfig?.chunk_overlap || 'sentence';
   
   let chunks: any[] = [];
   let pageCount = 1;
   let parserName = 'plain-text';
   let parserVer = 'n/a';
 
-  console.log(`[RAG Worker] Starting ingestion process for document ID ${documentId}: "${filename}"`);
+  let parsingTime = 0;
+  let chunkingTime = 0;
+  let embeddingTime = 0;
+  let dbInsertTime = 0;
+
+  console.log(`[RAG Worker] Starting ingestion process for document ID ${documentId}: "${filename}" (Config: ${activeConfig?.name || 'Default'})`);
 
   // Helper function to update granular status
   const updateStatus = async (status: string, errMessage: string | null = null) => {
@@ -152,18 +167,24 @@ export async function processDocumentJob(documentId: number): Promise<void> {
   
   if (isPdf) {
     await updateStatus('PARSING');
+    const parseStart = Date.now();
     const { parsePdf } = await import('../lib/pdfParser');
     const parsedDoc = await parsePdf(file_path);
+    parsingTime = Date.now() - parseStart;
     
     await updateStatus('CHUNKING');
+    const chunkStart = Date.now();
     const { chunkParsedElements } = await import('../utils/chunker');
     chunks = chunkParsedElements(parsedDoc);
+    chunkingTime = Date.now() - chunkStart;
+
     pageCount = parsedDoc.pageCount;
     parserName = parsedDoc.parser;
     parserVer = parsedDoc.parserVersion;
   } else {
     // Plain text processing
     await updateStatus('CHUNKING');
+    const chunkStart = Date.now();
     const textContent = fs.readFileSync(file_path, 'utf8');
     const { chunkText } = await import('../utils/chunker');
     const rawTextChunks = chunkText(textContent);
@@ -178,10 +199,15 @@ export async function processDocumentJob(documentId: number): Promise<void> {
         page_start: 1,
         page_end: 1,
         parser: 'plain-text',
-        parser_version: '1.0'
+        parser_version: '1.0',
+        token_count: estimateTokenCount(text)
       }
     }));
+    chunkingTime = Date.now() - chunkStart;
   }
+
+  // Helper import for token estimation of fallback text elements
+  const { estimateTokenCount } = await import('../utils/chunker');
 
   if (chunks.length === 0) {
     throw new Error('No extractable text found.');
@@ -189,6 +215,7 @@ export async function processDocumentJob(documentId: number): Promise<void> {
 
   // 3. Batch Embeddings Generation Phase
   await updateStatus('EMBEDDING (0%)');
+  const embedStart = Date.now();
   const { getEmbeddings } = await import('./ollama');
   const chunkTexts = chunks.map(c => c.chunk_text);
   const embStartTime = Date.now();
@@ -213,6 +240,7 @@ export async function processDocumentJob(documentId: number): Promise<void> {
     
     await updateStatus(`EMBEDDING (${percent}%${timeLabel})`);
   });
+  embeddingTime = Date.now() - embedStart;
 
   if (embeddings.length !== chunks.length) {
     throw new Error(`Embedding count mismatch. Generated ${embeddings.length} but expected ${chunks.length}.`);
@@ -220,6 +248,7 @@ export async function processDocumentJob(documentId: number): Promise<void> {
 
   // 4. Batch Ingest & Telemetry Saving Phase
   await updateStatus('SAVING');
+  const dbInsertStart = Date.now();
   const client = await getClient();
   
   try {
@@ -259,7 +288,7 @@ export async function processDocumentJob(documentId: number): Promise<void> {
     `;
     await client.query(insertSql, values);
 
-    // Save Ingestion Telemetry Metrics
+    // Save Legacy Metrics to keep dashboard backwards-compatible
     const processTime = Date.now() - startTime;
     await client.query(
       `INSERT INTO document_metrics (document_id, page_count, chunk_count, processing_time_ms, embedding_model, parser)
@@ -274,6 +303,25 @@ export async function processDocumentJob(documentId: number): Promise<void> {
     );
 
     await client.query('COMMIT');
+    dbInsertTime = Date.now() - dbInsertStart;
+
+    // Log rich granular document ingestion telemetry
+    const tokenCounts = chunks.map(c => c.metadata?.token_count || 0);
+    const avgTokens = tokenCounts.length ? Math.round(tokenCounts.reduce((a, b) => a + b, 0) / tokenCounts.length) : 0;
+    const maxTokens = tokenCounts.length ? Math.max(...tokenCounts) : 0;
+    const minTokens = tokenCounts.length ? Math.min(...tokenCounts) : 0;
+
+    await query(`
+      INSERT INTO document_ingestion_telemetry (
+        document_id, embedding_model, chunking_strategy, chunk_target_tokens, chunk_overlap,
+        parser_name, parser_version, total_pages, total_chunks, avg_chunk_tokens, max_chunk_tokens, min_chunk_tokens,
+        parsing_time_ms, chunking_time_ms, embedding_time_ms, db_insert_time_ms, total_processing_time_ms
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+    `, [
+      documentId, embeddingModel, chunkingStrategy, chunkTargetTokens, chunkOverlap,
+      parserName, parserVer, pageCount, chunks.length, avgTokens, maxTokens, minTokens,
+      parsingTime, chunkingTime, embeddingTime, dbInsertTime, processTime
+    ]);
     
     // Set status to COMPLETED
     await updateStatus('COMPLETED');

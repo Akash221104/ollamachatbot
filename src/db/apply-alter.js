@@ -158,6 +158,74 @@ const migrationQueries = [
      embedding_model TEXT,
      parser TEXT,
      created_at TIMESTAMP DEFAULT NOW()
+  );`,
+
+  // 14. Create RAG Experiment Configs table
+  `CREATE TABLE IF NOT EXISTS rag_experiment_configs (
+     id SERIAL PRIMARY KEY,
+     name TEXT UNIQUE NOT NULL,
+     embedding_model TEXT DEFAULT 'bge-m3',
+     llm_model TEXT DEFAULT 'qwen3:14b',
+     chunking_strategy TEXT DEFAULT 'semantic_size_aware',
+     chunk_target_tokens INTEGER DEFAULT 450,
+     chunk_overlap TEXT DEFAULT 'sentence',
+     top_k INTEGER DEFAULT 5,
+     is_active BOOLEAN DEFAULT false,
+     created_at TIMESTAMP DEFAULT NOW()
+  );`,
+
+  // 15. Seed initial Default Config if not exists
+  `INSERT INTO rag_experiment_configs (name, embedding_model, llm_model, chunking_strategy, chunk_target_tokens, chunk_overlap, top_k, is_active)
+   VALUES ('Default Config', 'bge-m3', 'qwen3:14b', 'semantic_size_aware', 450, 'sentence', 5, true)
+   ON CONFLICT (name) DO NOTHING;`,
+
+  // 16. Create Document Ingestion Telemetry table
+  `CREATE TABLE IF NOT EXISTS document_ingestion_telemetry (
+     id SERIAL PRIMARY KEY,
+     document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+     embedding_model TEXT,
+     chunking_strategy TEXT,
+     chunk_target_tokens INTEGER,
+     chunk_overlap TEXT,
+     parser_name TEXT,
+     parser_version TEXT,
+     total_pages INTEGER,
+     total_chunks INTEGER,
+     avg_chunk_tokens NUMERIC,
+     max_chunk_tokens INTEGER,
+     min_chunk_tokens INTEGER,
+     parsing_time_ms INTEGER,
+     chunking_time_ms INTEGER,
+     embedding_time_ms INTEGER,
+     db_insert_time_ms INTEGER,
+     total_processing_time_ms INTEGER,
+     created_at TIMESTAMP DEFAULT NOW()
+  );`,
+
+  // 17. Create RAG Query Logs table for analytics and human rating evaluations
+  `CREATE TABLE IF NOT EXISTS rag_query_logs (
+     id SERIAL PRIMARY KEY,
+     user_query TEXT NOT NULL,
+     bot_response TEXT NOT NULL,
+     selected_model TEXT NOT NULL,
+     embedding_model TEXT NOT NULL,
+     chunking_strategy TEXT NOT NULL,
+     top_k INTEGER NOT NULL,
+     retrieved_chunks JSONB NOT NULL,
+     embedding_time_ms INTEGER,
+     retrieval_time_ms INTEGER,
+     generation_time_ms INTEGER,
+     total_latency_ms INTEGER,
+     prompt_tokens INTEGER,
+     completion_tokens INTEGER,
+     relevance_score INTEGER CHECK (relevance_score BETWEEN 1 AND 5),
+     accuracy_score INTEGER CHECK (accuracy_score BETWEEN 1 AND 5),
+     completeness_score INTEGER CHECK (completeness_score BETWEEN 1 AND 5),
+     hallucination_score INTEGER CHECK (hallucination_score BETWEEN 1 AND 5),
+     context_quality_score INTEGER CHECK (context_quality_score BETWEEN 1 AND 5),
+     overall_rating INTEGER CHECK (overall_rating BETWEEN 1 AND 5),
+     feedback_notes TEXT,
+     created_at TIMESTAMP DEFAULT NOW()
   );`
 ];
 

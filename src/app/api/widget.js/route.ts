@@ -346,7 +346,7 @@ export async function GET() {
       if (msg.loading) {
         div.innerHTML = \`<div class="_aichat_typing"><span></span><span></span><span></span></div>\`;
       } else {
-        div.innerHTML = _escHtml(msg.content).replace(/\\n/g, '<br>');
+        div.innerHTML = _renderMarkdown(msg.content);
         if (msg.sources && msg.sources.length > 0) {
           const src = document.createElement('div');
           src.className = '_aichat_sources';
@@ -366,6 +366,145 @@ export async function GET() {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function _renderMarkdown(content) {
+    const escaped = _escHtml(content);
+    const lines = escaped.split('\\n');
+    let html = '';
+    let inTable = false;
+    let currentTable = null;
+    let inUl = false;
+    let inOl = false;
+
+    const flushList = () => {
+      if (inUl) {
+        html += '</ul>';
+        inUl = false;
+      }
+      if (inOl) {
+        html += '</ol>';
+        inOl = false;
+      }
+    };
+
+    const flushTable = () => {
+      if (inTable && currentTable) {
+        let tableHtml = '<div style="overflow-x:auto;margin:10px 0;border-radius:8px;border:1px solid rgba(255,255,255,0.08);"><table style="width:100%;border-collapse:collapse;font-size:13px;color:#e2e8f0;">';
+        tableHtml += '<thead style="background:rgba(255,255,255,0.04);border-bottom:1px solid rgba(255,255,255,0.08);"><tr>';
+        for (let i = 0; i < currentTable.headers.length; i++) {
+          const h = currentTable.headers[i];
+          tableHtml += \`<th style="padding:8px 12px;text-align:left;font-weight:600;">\${_renderBold(h)}</th>\`;
+        }
+        tableHtml += '</tr></thead><tbody>';
+
+        for (let rIdx = 0; rIdx < currentTable.rows.length; rIdx++) {
+          const row = currentTable.rows[rIdx];
+          const borderStyle = rIdx === currentTable.rows.length - 1 ? '' : 'border-bottom:1px solid rgba(255,255,255,0.04);';
+          tableHtml += \`<tr style="\${borderStyle}">\`;
+          for (let cIdx = 0; cIdx < row.length; cIdx++) {
+            const cell = row[cIdx];
+            tableHtml += \`<td style="padding:8px 12px;color:#94a3b8;">\${_renderBold(cell)}</td>\`;
+          }
+          tableHtml += '</tr>';
+        }
+        tableHtml += '</tbody></table></div>';
+        html += tableHtml;
+        inTable = false;
+        currentTable = null;
+      }
+    };
+
+    function _renderBold(text) {
+      const parts = text.split('**');
+      let result = '';
+      for (let i = 0; i < parts.length; i++) {
+        if (i % 2 === 1) {
+          result += \`<strong style="font-weight:700;color:#ffffff;">\${parts[i]}</strong>\`;
+        } else {
+          result += parts[i];
+        }
+      }
+      return result;
+    }
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      // Check Table Row
+      if (trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length > 1) {
+        flushList();
+        const cells = trimmed.split('|').slice(1, -1).map(c => c.trim());
+        const isSeparator = cells.every(c => /^[:-]+$/.test(c));
+        
+        if (isSeparator) {
+          continue;
+        }
+
+        if (!inTable) {
+          inTable = true;
+          currentTable = { headers: cells, rows: [] };
+        } else {
+          currentTable.rows.push(cells);
+        }
+        continue;
+      } else {
+        flushTable();
+      }
+
+      // Check Headings
+      if (trimmed.startsWith('#')) {
+        flushList();
+        const match = trimmed.match(/^(#{1,6})\\s+(.*)$/);
+        if (match) {
+          const level = match[1].length;
+          const text = match[2].trim();
+          const fontSize = level === 1 ? '18px' : level === 2 ? '16px' : '14px';
+          html += \`<div style="font-weight:700;color:#ffffff;margin-top:10px;margin-bottom:4px;font-size:\${fontSize};">\${_renderBold(text)}</div>\`;
+          continue;
+        }
+      }
+
+      // Check Unordered List
+      if (trimmed.startsWith('* ') || trimmed.startsWith('- ')) {
+        const itemText = trimmed.substring(2).trim();
+        if (!inUl) {
+          flushList();
+          html += '<ul style="margin:4px 0 4px 16px;padding:0;list-style-type:disc;color:#94a3b8;">';
+          inUl = true;
+        }
+        html += \`<li style="margin-bottom:2px;">\${_renderBold(itemText)}</li>\`;
+        continue;
+      }
+
+      // Check Ordered List
+      const olMatch = trimmed.match(/^(\\d+)\\.\\s+(.*)$/);
+      if (olMatch) {
+        const itemText = olMatch[2].trim();
+        if (!inOl) {
+          flushList();
+          html += '<ol style="margin:4px 0 4px 16px;padding:0;color:#94a3b8;">';
+          inOl = true;
+        }
+        html += \`<li style="margin-bottom:2px;">\${_renderBold(itemText)}</li>\`;
+        continue;
+      }
+
+      // Normal text / empty line
+      if (trimmed === '') {
+        flushList();
+        html += '<div style="height:6px;"></div>';
+      } else {
+        flushList();
+        html += \`<p style="margin:4px 0;line-height:1.5;">\${_renderBold(line)}</p>\`;
+      }
+    }
+
+    flushList();
+    flushTable();
+
+    return html;
   }
 
   })();`;

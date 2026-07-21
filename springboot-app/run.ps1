@@ -21,7 +21,7 @@ if (Test-Path $siblingMavenBin) {
     New-Item -ItemType Directory -Force -Path $localMavenDir | Out-Null
     
     $zipPath = Join-Path $PSScriptRoot "maven.zip"
-    $url = "https://dlcdn.apache.org/maven/maven-3/3.9.16/binaries/apache-maven-3.9.16-bin.zip"
+    $url = "https://archive.apache.org/dist/maven/maven-3/3.9.16/binaries/apache-maven-3.9.16-bin.zip"
     Invoke-WebRequest -Uri $url -OutFile $zipPath
     
     Write-Host "Extracting Maven..." -ForegroundColor Cyan
