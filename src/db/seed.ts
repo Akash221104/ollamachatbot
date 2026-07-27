@@ -94,8 +94,7 @@ async function main() {
       console.log('[Seed] context.txt already ingested, skipping file seed.');
     } else {
       console.log('[Seed] Ingesting default context.txt document...');
-      const embeddingModel = process.env.OLLAMA_EMBEDDING_MODEL || 'bge-m3';
-      const result = await ingestDocument('context.txt', fileText, adminId, embeddingModel);
+      const result = await ingestDocument('context.txt', fileText, 'text/plain', adminId);
       console.log(`[Seed] context.txt ingested successfully (Doc ID: ${result.documentId}).`);
     }
   } else {

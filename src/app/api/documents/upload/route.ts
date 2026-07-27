@@ -45,8 +45,19 @@ export async function POST(request: Request) {
     const fileBuffer = Buffer.from(arrayBuffer);
     const resolvedMime = mimeType || (isPdf ? 'application/pdf' : 'text/plain');
 
+    // Check if session.userId exists in users table
+    let validUserId: string | null = null;
+    if (session.userId) {
+      try {
+        const uCheck = await query('SELECT id FROM users WHERE id = $1', [session.userId]);
+        if (uCheck.rowCount && uCheck.rowCount > 0) {
+          validUserId = session.userId;
+        }
+      } catch (_) {}
+    }
+
     // Perform ingestion (saving to disk, database entry & queueing)
-    const result = await ingestDocument(file.name, fileBuffer, resolvedMime, session.userId);
+    const result = await ingestDocument(file.name, fileBuffer, resolvedMime, validUserId);
 
     if (result.status === 'skipped') {
       return NextResponse.json(
@@ -63,14 +74,18 @@ export async function POST(request: Request) {
     const docRecord = docQuery.rows[0];
 
     // Log document upload audit
-    await query(
-      'INSERT INTO audit_logs (user_id, action, metadata) VALUES ($1, $2, $3)',
-      [
-        session.userId,
-        'Document Uploaded',
-        JSON.stringify({ filename: file.name, status: 'QUEUED' })
-      ]
-    );
+    try {
+      await query(
+        'INSERT INTO audit_logs (user_id, action, metadata) VALUES ($1, $2, $3)',
+        [
+          validUserId,
+          'Document Uploaded',
+          JSON.stringify({ filename: file.name, status: 'QUEUED' })
+        ]
+      );
+    } catch (auditErr: any) {
+      console.warn('[API Document Upload] Audit log failed (non-fatal):', auditErr.message);
+    }
 
     // Return HTTP 202 Accepted
     return NextResponse.json({ document: docRecord }, { status: 202 });

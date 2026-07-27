@@ -1,6 +1,11 @@
 -- Enable required extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS vector;
+DO $$
+BEGIN
+  CREATE EXTENSION IF NOT EXISTS vector;
+EXCEPTION WHEN OTHERS THEN
+  RAISE NOTICE 'pgvector extension not installed on host, skipping.';
+END $$;
 
 -- Create users table
 CREATE TABLE IF NOT EXISTS users (
@@ -16,14 +21,26 @@ CREATE TABLE IF NOT EXISTS users (
 -- Create documents table
 CREATE TABLE IF NOT EXISTS documents (
   id SERIAL PRIMARY KEY,
-  filename TEXT UNIQUE NOT NULL,
+  filename TEXT NOT NULL,
   file_path TEXT NOT NULL,
   file_hash TEXT UNIQUE,
+  file_size INTEGER DEFAULT NULL,
+  mime_type TEXT DEFAULT NULL,
   status TEXT DEFAULT 'ACTIVE',
-  embedding_status TEXT DEFAULT 'PENDING' CHECK (embedding_status IN ('PENDING', 'PROCESSING', 'COMPLETED', 'FAILED')),
+  embedding_status TEXT DEFAULT 'PENDING',
+  retry_count INTEGER DEFAULT 0,
+  last_error TEXT DEFAULT NULL,
+  processed_at TIMESTAMP DEFAULT NULL,
   uploaded_by UUID REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMP DEFAULT NOW()
 );
+
+-- Ensure columns exist if table was already created
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_size INTEGER DEFAULT NULL;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS mime_type TEXT DEFAULT NULL;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS retry_count INTEGER DEFAULT 0;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS last_error TEXT DEFAULT NULL;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS processed_at TIMESTAMP DEFAULT NULL;
 
 -- Create user_documents assignment mapping table
 CREATE TABLE IF NOT EXISTS user_documents (
@@ -64,7 +81,12 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 
 -- Create indexes for vector similarity and chunk lookups
-CREATE INDEX IF NOT EXISTS embeddings_vector_cosine_idx ON embeddings USING hnsw (embedding vector_cosine_ops);
+DO $$
+BEGIN
+  CREATE INDEX IF NOT EXISTS embeddings_vector_cosine_idx ON embeddings USING hnsw (embedding vector_cosine_ops);
+EXCEPTION WHEN OTHERS THEN
+  RAISE NOTICE 'hnsw index creation skipped (pgvector not installed).';
+END $$;
 CREATE INDEX IF NOT EXISTS embeddings_document_idx ON embeddings(document_id);
 CREATE INDEX IF NOT EXISTS user_documents_user_idx ON user_documents(user_id);
 
@@ -163,6 +185,66 @@ CREATE TRIGGER trg_assign_existing_general_documents
 AFTER INSERT ON users
 FOR EACH ROW
 EXECUTE FUNCTION assign_existing_general_documents_to_new_user();
+
+-- Create processing_jobs table
+CREATE TABLE IF NOT EXISTS processing_jobs (
+  id SERIAL PRIMARY KEY,
+  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  status TEXT DEFAULT 'QUEUED',
+  attempts INTEGER DEFAULT 0,
+  last_error TEXT DEFAULT NULL,
+  started_at TIMESTAMP DEFAULT NULL,
+  finished_at TIMESTAMP DEFAULT NULL,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Create document_metrics table
+CREATE TABLE IF NOT EXISTS document_metrics (
+  document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+  page_count INTEGER,
+  chunk_count INTEGER,
+  processing_time_ms INTEGER,
+  embedding_model TEXT,
+  parser TEXT,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Create RAG Experiment Configs table
+CREATE TABLE IF NOT EXISTS rag_experiment_configs (
+  id SERIAL PRIMARY KEY,
+  name TEXT UNIQUE NOT NULL,
+  embedding_model TEXT DEFAULT 'bge-m3',
+  llm_model TEXT DEFAULT 'qwen3:14b',
+  chunking_strategy TEXT DEFAULT 'semantic_size_aware',
+  chunk_target_tokens INTEGER DEFAULT 450,
+  chunk_overlap TEXT DEFAULT 'sentence',
+  top_k INTEGER DEFAULT 5,
+  is_active BOOLEAN DEFAULT false,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Create Document Ingestion Telemetry table
+CREATE TABLE IF NOT EXISTS document_ingestion_telemetry (
+  id SERIAL PRIMARY KEY,
+  document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+  embedding_model TEXT,
+  chunking_strategy TEXT,
+  chunk_target_tokens INTEGER,
+  chunk_overlap TEXT,
+  parser_name TEXT,
+  parser_version TEXT,
+  total_pages INTEGER,
+  total_chunks INTEGER,
+  avg_chunk_tokens NUMERIC,
+  max_chunk_tokens INTEGER,
+  min_chunk_tokens INTEGER,
+  parsing_time_ms INTEGER,
+  chunking_time_ms INTEGER,
+  embedding_time_ms INTEGER,
+  db_insert_time_ms INTEGER,
+  total_processing_time_ms INTEGER,
+  created_at TIMESTAMP DEFAULT NOW()
+);
 
 
 

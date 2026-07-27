@@ -35,6 +35,25 @@ export async function ingestDocument(
   mimeType: string,
   uploadedBy: string | null = null
 ): Promise<IngestResult> {
+  // Validate uploadedBy user ID against users table to prevent FK constraint violations
+  let validUploadedBy: string | null = null;
+  const isUuid = typeof uploadedBy === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uploadedBy);
+  
+  if (isUuid) {
+    try {
+      const userCheck = await query('SELECT id FROM users WHERE id = $1', [uploadedBy]);
+      if (userCheck.rowCount && userCheck.rowCount > 0) {
+        validUploadedBy = uploadedBy;
+      } else {
+        console.warn(`[RAG] User ID "${uploadedBy}" not found in users table. Setting uploaded_by to null.`);
+      }
+    } catch (err: any) {
+      console.warn(`[RAG] Error checking uploadedBy user ID "${uploadedBy}": ${err.message}. Setting uploaded_by to null.`);
+    }
+  } else if (uploadedBy) {
+    console.warn(`[RAG] Invalid non-UUID uploadedBy format "${uploadedBy}". Setting uploaded_by to null.`);
+  }
+
   const isBuffer = Buffer.isBuffer(fileContent);
   const hash = generateSHA256(fileContent);
   const fileSize = isBuffer ? fileContent.length : Buffer.byteLength(fileContent, 'utf8');
@@ -47,12 +66,16 @@ export async function ingestDocument(
   if (existingByHash.rowCount && existingByHash.rowCount > 0) {
     console.log(`[RAG] Duplicate content detected for "${filename}" (matches existing document ID: ${existingByHash.rows[0].id}). Skipping.`);
     const existingId = existingByHash.rows[0].id;
-    // Ensure it's assigned to the user if uploadedBy is provided
-    if (uploadedBy) {
-      await query(
-        'INSERT INTO user_documents (user_id, document_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-        [uploadedBy, existingId]
-      );
+    // Ensure it's assigned to the user if validUploadedBy is provided
+    if (validUploadedBy) {
+      try {
+        await query(
+          'INSERT INTO user_documents (user_id, document_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+          [validUploadedBy, existingId]
+        );
+      } catch (err: any) {
+        console.warn(`[RAG] Failed to assign existing doc to user: ${err.message}`);
+      }
     }
     return { documentId: existingId, status: 'skipped' };
   }
@@ -82,19 +105,39 @@ export async function ingestDocument(
   }
 
   // 3. Create document record with PENDING embedding status
-  const insertDocRes = await query(
-    `INSERT INTO documents (filename, file_path, file_hash, file_size, mime_type, status, embedding_status, uploaded_by)
-     VALUES ($1, $2, $3, $4, $5, 'ACTIVE', 'PENDING', $6) RETURNING id`,
-    [filename, filePath, hash, fileSize, mimeType, uploadedBy]
-  );
-  const documentId = insertDocRes.rows[0].id;
+  let documentId: number;
+  try {
+    const insertDocRes = await query(
+      `INSERT INTO documents (filename, file_path, file_hash, file_size, mime_type, status, embedding_status, uploaded_by)
+       VALUES ($1, $2, $3, $4, $5, 'ACTIVE', 'PENDING', $6) RETURNING id`,
+      [filename, filePath, hash, fileSize, mimeType, validUploadedBy]
+    );
+    documentId = insertDocRes.rows[0].id;
+  } catch (err: any) {
+    if (err.message && err.message.includes('documents_uploaded_by_fkey')) {
+      console.warn('[RAG] Fallback: FK constraint documents_uploaded_by_fkey caught. Retrying insert with uploaded_by = NULL.');
+      validUploadedBy = null;
+      const fallbackRes = await query(
+        `INSERT INTO documents (filename, file_path, file_hash, file_size, mime_type, status, embedding_status, uploaded_by)
+         VALUES ($1, $2, $3, $4, $5, 'ACTIVE', 'PENDING', NULL) RETURNING id`,
+        [filename, filePath, hash, fileSize, mimeType]
+      );
+      documentId = fallbackRes.rows[0].id;
+    } else {
+      throw err;
+    }
+  }
 
   // 4. Assign document to the uploader if provided
-  if (uploadedBy) {
-    await query(
-      'INSERT INTO user_documents (user_id, document_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-      [uploadedBy, documentId]
-    );
+  if (validUploadedBy) {
+    try {
+      await query(
+        'INSERT INTO user_documents (user_id, document_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+        [validUploadedBy, documentId]
+      );
+    } catch (err: any) {
+      console.warn(`[RAG] Failed to map user_documents: ${err.message}`);
+    }
   }
 
   // 5. Enqueue in processing_jobs table
